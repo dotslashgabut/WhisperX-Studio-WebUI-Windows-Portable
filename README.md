@@ -1,0 +1,171 @@
+# WhisperX Studio — Portable Windows Local Web UI
+
+A self-hosted browser interface and REST API for [WhisperX](https://github.com/m-bain/WhisperX). It is designed for Windows 10/11 x64 and keeps its Python runtime, packages, FFmpeg shared libraries, model caches, uploads, and exported transcripts inside this project folder.
+
+## Features
+
+- Local browser UI at `http://127.0.0.1:8765`.
+- Local REST API and interactive OpenAPI docs at `http://127.0.0.1:8765/docs`.
+- Upload common audio/video files: WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, MP4, MKV, MOV, WEBM, AVI, MPEG.
+- Whisper model selector: tiny, base, small, medium, large-v2, large-v3, turbo.
+- Automatic or forced spoken-language selection, including Indonesian.
+- Two task modes: Transcribe (default, original language) and Translate (optional Whisper translation into English). Translation uses segment timing; forced word alignment against source-language audio is deliberately disabled.
+- Word-level alignment (when an alignment model exists for the detected language).
+- Optional speaker diarization using pyannote and a Hugging Face read token.
+- Exports: TXT, SRT, VTT, JSON, LRC, enhanced LRC (ELRC), and TTML. ELRC/TTML include word-level timing when WhisperX alignment is available.
+- Built-in audio/video playback preview with timestamp-synced active-line and active-word highlighting. Click a transcript timestamp or aligned word to seek playback.
+- Abort control for queued/running transcription and model download jobs, with safe cancellation checkpoints and temporary-file cleanup.
+- CPU setup by default; optional NVIDIA CUDA 12.8 setup.
+- Model downloads are stored under `models/` and do not need to be repeated after the first download.
+
+## Quick start
+
+1. Extract this folder somewhere with plenty of free disk space, for example `D:\AI\WhisperX-Studio`. Keep it at that path after setup; moving the folder may require rerunning the portable Python and setup scripts.
+2. Double-click **`Download_Portable_Python.bat`**. It downloads `uv` and a portable CPython 3.11 runtime into `runtime\` and creates `.venv\`. It does not install Python system-wide.
+3. Double-click **`Setup.bat`** for CPU mode. It installs PyTorch CPU, WhisperX and the API dependencies. If a compatible FFmpeg shared build is not already configured, setup downloads the pinned **FFmpeg 7.1.1 full-build-shared** ZIP from [Gyan's GitHub Release](https://github.com/GyanD/codexffmpeg/releases/tag/7.1.1), verifies its SHA-256, extracts it and installs its DLLs into `tools\ffmpeg\bin`.
+4. Double-click **`Download_Model.bat`** and choose a model (small is a reasonable first try). The UI can also download models.
+5. Double-click **`Start_WebUI.bat`**. Your browser opens the local interface.
+
+For an NVIDIA GPU, use **`Setup_GPU_CUDA128.bat`** instead of `Setup.bat`. That setup installs the PyTorch CUDA 12.8 wheels. For CTranslate2 GPU inference, also install a compatible NVIDIA driver, CUDA 12.x / cuBLAS 12, and cuDNN 9; the batch file cannot install these system DLLs automatically. The current faster-whisper guidance specifies cuBLAS 12 and cuDNN 9 for CUDA 12. See the [NVIDIA cuDNN Windows installation guide](https://docs.nvidia.com/deeplearning/cudnn/installation/latest/windows.html). If unsure, use CPU setup.
+
+### Batch files
+
+| File | Purpose |
+|---|---|
+| `Download_Portable_Python.bat` | Downloads the project-local CPython 3.11 runtime and creates `.venv`. |
+| `Setup.bat` | CPU setup shortcut. |
+| `Setup_CPU.bat` | Installs CPU PyTorch, WhisperX, API dependencies and downloads/configures compatible FFmpeg 7.1.1 shared libraries when needed. |
+| `Setup_GPU_CUDA128.bat` | Installs CUDA 12.8 PyTorch and WhisperX; downloads/configures compatible FFmpeg 7.1.1 shared libraries when needed. |
+| `Download_FFmpeg_Shared.bat` | Downloads the pinned FFmpeg 7.1.1 full-build-shared ZIP from GitHub Releases, verifies SHA-256 and configures it. |
+| `Configure_FFmpeg_Shared.bat` | Optional manual import of an already-extracted, compatible FFmpeg 4-7 full-shared build. |
+| `Download_Model.bat` | Interactive model downloader. |
+| `Start_WebUI.bat` | Starts the local UI/API. Press Ctrl+C to stop. |
+
+## Storage layout
+
+- `runtime\python\` — portable CPython supplied by Astral's `python-build-standalone` through `uv`.
+- `runtime\uv.exe` — local package/runtime manager.
+- `.venv\` — isolated Python dependencies.
+- `tools\ffmpeg\bin\` — FFmpeg executable and shared libraries.
+- `models\faster-whisper\` — downloaded transcription models.
+- `models\huggingface\` — alignment/diarization and Hugging Face model cache.
+- `uploads\` — temporary uploads; source files are removed after a job completes.
+- `outputs\<job-id>\` — generated transcript exports and the source media copy used for local playback preview. Delete a job folder to remove its media and exports.
+
+The Python runtime and Python packages are local to the project. The batch scripts do not register Python globally or modify system PATH permanently. They set PATH and model cache variables only for the launched process. The project uses uv-managed portable CPython rather than python.org's minimal embeddable ZIP because WhisperX needs a normal isolated environment for pip packages and native dependencies.
+
+## Using the interface
+
+1. Choose a Whisper model and compute device. `Auto detect` uses CUDA only when both PyTorch and CTranslate2 can load the NVIDIA runtime; otherwise it uses CPU.
+2. Choose **Transcribe** to retain the spoken language (default), or **Translate** to produce English text. Translation is optional and does not require a separate model.
+3. Choose the spoken/input language or leave `Auto detect` enabled.
+4. Enable word-level alignment for word timestamps in Transcribe mode. If WhisperX has no usable alignment model for the detected language, the transcript still completes and the UI shows a warning.
+5. Enable speaker diarization only after accepting the pyannote terms and creating a Hugging Face read token. The token is used for the request and is not saved to disk.
+6. Drop a media file into the upload area and start transcription. Use the **Abort** button in the progress panel to cancel a queued/running transcription or model-download job. Queued jobs are cancelled immediately. Running native inference is stopped at the next safe stage boundary; the active WhisperX/Pyannote call is not force-killed, to avoid corrupting the Python process or GPU state.
+7. When transcription or translation completes, use the Playback Preview player to listen while the transcript follows the current line and aligned word. Click a line timestamp or word to jump to that moment.
+8. Download TXT/SRT/VTT/JSON from the completed job. The Lyrics / Word Timing section also provides LRC (line timestamps), ELRC (per-word timestamps when aligned), and TTML (timed paragraphs and word spans when aligned).
+
+### Model download size and performance
+
+The first use of each model downloads its weights. Large models can require several GB of disk space and substantial RAM/VRAM. Start with `small` or `base` if you are unsure. Lower the batch size if you run out of GPU memory. CPU inference works but can be much slower than a supported NVIDIA GPU.
+
+## Local REST API
+
+The server binds to `127.0.0.1` only; it is not exposed to other computers on your network.
+
+### API versions
+
+The server exposes both OpenAI-style synchronous routes and native asynchronous WhisperX routes. The older `/api` routes remain available for compatibility.
+
+| Route | Purpose |
+|---|---|
+| `POST /v1/audio/transcriptions` | Synchronous OpenAI-compatible transcription. Accepts multipart `file`, `model`, `language`, `response_format`, and `timestamp_granularities[]`. |
+| `POST /v1/audio/translations` | Synchronous OpenAI-style translation into English. |
+| `POST /v2/audio/transcriptions` | Native asynchronous WhisperX job. Accepts `file` (or legacy `audio`), `task=transcribe|translate`, model/device/compute options, alignment and diarization. Returns a job ID. |
+| `GET /v2/audio/transcriptions/{job_id}` | Poll progress and retrieve the completed result. |
+| `POST /v2/audio/transcriptions/{job_id}/abort` | Request safe cancellation. |
+| `GET /v2/audio/transcriptions/{job_id}/content` | Retrieve completed transcript data. |
+| `GET /v2/audio/transcriptions/{job_id}/exports/{format}` | Download TXT/SRT/VTT/JSON/LRC/ELRC/TTML. |
+| `GET /v2/audio/transcriptions/{job_id}/media` | Playback media with byte-range seeking. |
+
+`/v1` is synchronous, so the HTTP request waits until inference completes and has no job progress/abort endpoint. `/v2` is recommended for the local Web UI and tools that need progress, cancellation, playback, and exports. `model=whisper-1` is accepted as an alias for the local `small` model; local WhisperX model names are also accepted.
+
+### API examples
+
+OpenAI-compatible transcription (word timestamps require `verbose_json`):
+
+```bat
+curl -X POST http://127.0.0.1:8765/v1/audio/transcriptions ^
+  -F "file=@sample.mp3" ^
+  -F "model=whisper-1" ^
+  -F "language=id" ^
+  -F "response_format=verbose_json" ^
+  -F "timestamp_granularities[]=word"
+```
+
+OpenAI-style English translation:
+
+```bat
+curl -X POST http://127.0.0.1:8765/v1/audio/translations ^
+  -F "file=@sample.mp3" ^
+  -F "model=whisper-1" ^
+  -F "response_format=verbose_json"
+```
+
+Asynchronous native v2 translation:
+
+```bat
+curl -X POST http://127.0.0.1:8765/v2/audio/transcriptions ^
+  -F "file=@sample.mp3" ^
+  -F "task=translate" ^
+  -F "model=small" ^
+  -F "language=auto" ^
+  -F "device=auto"
+```
+
+The v2 response includes `job_id`. Poll `/v2/audio/transcriptions/<job_id>` until `status=completed`; call the `/abort` sub-route to request cancellation. Translation uses WhisperX's English translation task. It keeps segment timestamps, but word-level alignment is not run because the generated English words do not correspond phonetically to speech in the original language. Speaker diarization remains available.
+
+The standalone sample client is included at `static/WhisperX-Local-API-Sample.html`. Open it at `http://127.0.0.1:8765/static/WhisperX-Local-API-Sample.html` to select v1 or v2 and Transcribe or Translate.
+
+- `GET /api/health` — runtime, WhisperX and CUDA status.
+- `GET /api/models` — available transcription models.
+- `POST /api/jobs` — multipart upload and start a transcription job.
+- `GET /api/jobs/{job_id}` — poll job status/result.
+- `GET /api/jobs` — recent in-memory jobs.
+- `POST /api/models/download` — download/cache a model.
+- `POST /api/jobs/{job_id}/abort` — request cancellation of a queued or running job. Running inference stops at the next safe checkpoint.
+- `GET /api/jobs/{job_id}/files/{txt|srt|vtt|json|lrc|elrc|ttml}` — fetch an export.
+- `GET /api/jobs/{job_id}/media` — stream the source media with HTTP byte-range support for browser playback/seeking.
+- `GET /docs` — interactive API documentation.
+
+Example using curl:
+
+```bat
+curl -X POST http://127.0.0.1:8765/api/jobs ^
+  -F "audio=@sample.mp3" ^
+  -F "model=small" ^
+  -F "device=auto" ^
+  -F "language=id" ^
+  -F "align=true"
+```
+
+The response contains a `job_id`. Poll `GET http://127.0.0.1:8765/api/jobs/<job_id>` until `status` is `completed`, then retrieve `result.files.srt` or the other export URLs.
+
+## Diarization setup
+
+Speaker diarization needs a Hugging Face account/token and acceptance of the gated model conditions. Follow the `Speaker Diarization` section in the [official WhisperX README](https://github.com/m-bain/WhisperX#speaker-diarization) and accept the pyannote model terms before entering a read token into the UI. The token is not written into project settings or logs by this app.
+
+## Troubleshooting
+
+- **`WhisperX dependencies are missing or broken`:** run `Setup.bat` again.
+- **CUDA not detected:** use `Setup_GPU_CUDA128.bat`, confirm the NVIDIA driver, CUDA 12.x, cuBLAS 12 and cuDNN 9 are installed and available on PATH, then check the health card. CPU mode remains available.
+- **TorchCodec / FFmpeg DLL error:** run `Download_FFmpeg_Shared.bat`. It downloads FFmpeg 7.1.1 full-build-shared from Gyan's GitHub Release, verifies the pinned SHA-256, then installs `ffmpeg.exe` and the shared DLLs. This project pins FFmpeg 7.1.1 because its PyTorch 2.8 / TorchCodec 0.7 pairing requires FFmpeg major 4-7; do not use FFmpeg 8/9 with this dependency set. For a manual import, use `Configure_FFmpeg_Shared.bat` with a compatible FFmpeg 4-7 full-shared folder. The app registers the DLL directory with `os.add_dll_directory()` before importing WhisperX/pyannote.
+- **Model download errors:** check internet access to Hugging Face, disk space, and retry `Download_Model.bat`.
+- **Out of memory:** use a smaller model and lower the batch size; on CPU use `int8` or `Auto` precision.
+- **Port 8765 is already in use:** stop the other process using it, or change the port in `Start_WebUI.bat` and update the API base URL in the README.
+
+## Notes
+
+- This is a local developer utility, not a public multi-user server. It has no login because it is deliberately bound to loopback only. Do not change the host to `0.0.0.0` without adding authentication and appropriate security controls.
+- Setup and initial model downloads require internet access. Transcription itself runs locally once the dependencies and models are downloaded.
+- WhisperX is an upstream project with its own license and model dependencies. Review the respective model licenses/terms for your use case.

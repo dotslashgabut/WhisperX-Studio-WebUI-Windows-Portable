@@ -1,0 +1,13 @@
+.venv/
+runtime/
+cache/
+models/**
+!models/.gitkeep
+!models/faster-whisper/.gitkeep
+!models/huggingface/.gitkeep
+outputs/**
+!outputs/.gitkeep
+uploads/**
+!uploads/.gitkeep
+__pycache__/
+*.py[cod]

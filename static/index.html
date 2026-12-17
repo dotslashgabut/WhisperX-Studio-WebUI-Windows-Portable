@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101216" />
+  <title>WhisperX Studio · Local</title>
+  <link rel="stylesheet" href="/static/style.css?v=task-translate-api-v1-v2-20261217b" />
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="WhisperX Studio home">
+        <span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 7v10M17 7v10M3 10v4M21 10v4"/></svg></span>
+        <span class="brand-copy"><b>WhisperX</b><small>STUDIO / LOCAL</small></span>
+      </a>
+      <div class="topbar-right">
+        <span class="local-pill"><i></i> LOCAL INSTANCE</span>
+        <a class="api-link" href="/docs" target="_blank" rel="noreferrer"><span class="api-icon">{ }</span> API docs <span class="external">↗</span></a>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> SPEECH INTELLIGENCE WORKSPACE</div>
+          <h1>Turn audio into<br/><em>understandable data.</em></h1>
+          <p class="hero-sub">Accurate transcription, optional English translation, word-level timing and speaker labels.<br class="desktop-break"/> Runs locally on your machine. Your files stay on this device.</p>
+        </div>
+        <div class="system-card">
+          <div class="system-card-head"><span class="system-dot" id="health-dot"></span><span id="health-label">CHECKING LOCAL ENGINE</span><span class="system-live">LIVE</span></div>
+          <div class="system-metrics">
+            <div><small>RUNTIME</small><b id="runtime-version">—</b></div>
+            <div><small>ACCELERATOR</small><b id="runtime-device">Detecting</b></div>
+            <div><small>ENGINE</small><b id="runtime-engine">WhisperX</b></div>
+          </div>
+          <div class="system-foot"><span class="pulse"></span><span id="health-message">Connecting to 127.0.0.1</span></div>
+        </div>
+      </section>
+
+      <div class="workspace-grid">
+        <aside class="settings-panel panel">
+          <div class="panel-heading">
+            <div><div class="section-kicker">01 / CONFIGURATION</div><h2>Speech processing setup</h2></div>
+            <span class="heading-icon">⚙</span>
+          </div>
+
+          <label class="field-label" for="model">WHISPER MODEL</label>
+          <div class="select-wrap"><select id="model">
+            <option value="small" selected>Small · balanced</option>
+            <option value="tiny">Tiny · fastest</option>
+            <option value="base">Base · light</option>
+            <option value="medium">Medium · detailed</option>
+            <option value="large-v2">Large v2 · high accuracy</option>
+            <option value="large-v3">Large v3 · high accuracy</option>
+            <option value="turbo">Turbo · fast large</option>
+          </select><span class="select-chevron">⌄</span></div>
+          <div class="model-actions"><span id="model-cache-status">Model downloads on first use</span><button class="text-button" id="download-model">↓ Download model</button></div>
+
+          <div class="two-fields">
+            <div><label class="field-label" for="device">DEVICE</label><div class="select-wrap"><select id="device"><option value="auto" selected>Auto detect</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select><span class="select-chevron">⌄</span></div></div>
+            <div><label class="field-label" for="compute">PRECISION</label><div class="select-wrap"><select id="compute"><option value="auto" selected>Auto</option><option value="float16">Float16</option><option value="int8">Int8</option><option value="float32">Float32</option></select><span class="select-chevron">⌄</span></div></div>
+          </div>
+
+          <label class="field-label" for="task-mode">TASK MODE</label>
+          <div class="select-wrap"><select id="task-mode">
+            <option value="transcribe" selected>Transcribe · keep original language</option>
+            <option value="translate">Translate · output English</option>
+          </select><span class="select-chevron">⌄</span></div>
+          <p class="task-mode-hint" id="task-mode-hint">Transcribe speech in its original language. Word-level alignment is available when supported.</p>
+
+          <label class="field-label" for="language" id="language-label">SPOKEN LANGUAGE (INPUT)</label>
+          <div class="select-wrap"><select id="language">
+            <option value="auto" selected>Auto detect</option><option value="id">Indonesian</option><option value="en">English</option><option value="ja">Japanese</option><option value="zh">Chinese</option><option value="ko">Korean</option><option value="ms">Malay</option><option value="th">Thai</option><option value="vi">Vietnamese</option><option value="ar">Arabic</option><option value="de">German</option><option value="es">Spanish</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="ru">Russian</option><option value="it">Italian</option><option value="hi">Hindi</option>
+          </select><span class="select-chevron">⌄</span></div>
+
+          <div class="field-row"><label class="field-label" for="batch-size">BATCH SIZE</label><span class="field-hint">Lower = less VRAM</span></div>
+          <div class="batch-control"><input id="batch-size" type="range" min="1" max="16" value="4"/><output id="batch-value">4</output></div>
+
+          <div class="option-divider"></div>
+          <div class="option-row" id="align-row">
+            <div class="option-copy"><b>Word-level alignment</b><small>Precise timestamps for each word</small></div>
+            <label class="switch"><input type="checkbox" id="align" checked/><span></span></label>
+          </div>
+          <div class="option-row diarize-row">
+            <div class="option-copy"><b>Speaker diarization</b><small>Identify who spoke when</small></div>
+            <label class="switch"><input type="checkbox" id="diarize"/><span></span></label>
+          </div>
+          <div class="token-box" id="token-box" hidden>
+            <label class="field-label" for="hf-token">HUGGING FACE READ TOKEN</label>
+            <input id="hf-token" type="password" placeholder="hf_…" autocomplete="off" spellcheck="false" />
+            <p>Accept the <a href="https://huggingface.co/pyannote/speaker-diarization-community-1" target="_blank" rel="noreferrer">pyannote model terms</a> first. Token is used only for this request.</p>
+            <div class="two-fields speaker-counts"><div><label class="field-label" for="min-speakers">MIN SPEAKERS</label><input id="min-speakers" type="number" min="0" max="30" value="0"/></div><div><label class="field-label" for="max-speakers">MAX SPEAKERS</label><input id="max-speakers" type="number" min="0" max="30" value="0"/></div></div>
+          </div>
+
+          <div class="privacy-note"><span>◈</span><span><b>Private by design</b><small>Processing is local. API listens on 127.0.0.1 only.</small></span></div>
+        </aside>
+
+        <section class="main-column">
+          <section class="upload-panel panel">
+            <div class="panel-heading upload-heading">
+              <div><div class="section-kicker">02 / SOURCE FILE</div><h2>Bring in your audio</h2></div>
+              <span class="file-support">AUDIO + VIDEO <b>·</b> UP TO YOUR DISK LIMIT</span>
+            </div>
+            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose or drop an audio or video file">
+              <input type="file" id="file-input" accept="audio/*,video/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.wma,.mp4,.mkv,.mov,.webm,.avi" hidden />
+              <div class="upload-graphic"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 32V8m0 0-9 9m9-9 9 9M8 29v9a3 3 0 0 0 3 3h26a3 3 0 0 0 3-3v-9"/></svg><span class="upload-plus">+</span></div>
+              <h3>Drop your file here</h3><p>or <button class="inline-link" id="browse-files" type="button">browse files</button> from your computer</p>
+              <div class="format-chips"><span>MP3</span><span>WAV</span><span>M4A</span><span>MP4</span><span>FLAC</span><span>+ more</span></div>
+            </div>
+            <div class="selected-file" id="selected-file" hidden>
+              <div class="file-type-icon">♫</div><div class="selected-meta"><b id="selected-name">audio.mp3</b><small id="selected-size">0 MB</small></div><button class="remove-file" id="remove-file" aria-label="Remove file">×</button>
+            </div>
+            <div class="action-row"><div class="run-hint"><span class="key-hint">↵</span> Ready when you are</div><button class="primary-button" id="transcribe" disabled><span class="button-orbit">✳</span> <span id="start-label">Start transcription</span> <span class="button-arrow">→</span></button></div>
+          </section>
+
+          <section class="progress-panel panel" id="progress-panel" hidden>
+            <div class="progress-top"><div><div class="section-kicker">03 / PROCESSING</div><h2 id="progress-title">Working on your audio</h2></div><div class="progress-tools"><span class="progress-percent" id="progress-percent">0%</span><button class="abort-button" id="abort-job" type="button" hidden>■ Abort</button></div></div>
+            <div class="progress-track"><div id="progress-bar"></div></div>
+            <div class="progress-bottom"><span class="processing-spinner" id="processing-spinner"></span><span id="progress-message">Waiting for worker…</span><span id="progress-state">QUEUED</span></div>
+            <div class="error-message" id="error-message" hidden></div>
+          </section>
+
+          <section class="result-panel panel" id="result-panel" hidden>
+            <div class="result-head"><div><div class="section-kicker">04 / TRANSCRIPT</div><h2>Your transcript / translation</h2><p class="result-meta" id="result-meta">Language · Duration · Model</p></div><button class="secondary-button" id="copy-transcript">▢ Copy text</button></div>
+            <div class="warning-list" id="warning-list" hidden></div>
+            <section class="playback-panel" id="playback-panel" aria-label="Audio playback preview">
+              <div class="playback-heading">
+                <div><div class="section-kicker">05 / PLAYBACK PREVIEW</div><h3>Listen &amp; follow the words</h3></div>
+                <span class="sync-badge" id="sync-status">TIMESTAMP SYNC</span>
+              </div>
+              <div class="playback-media" id="playback-media"></div>
+              <div class="playback-now">
+                <div><small>NOW PLAYING</small><strong id="playback-current">Press play to follow the transcript</strong></div>
+                <time id="playback-time">00:00.00</time>
+              </div>
+              <p class="playback-hint">The current line and aligned word light up as the recording plays. Click any timestamp or word to jump to that point.</p>
+            </section>
+            <div class="export-bar">
+              <div class="export-group"><span>TRANSCRIPT &amp; SUBTITLES</span><div id="export-links" class="export-links"></div></div>
+              <div class="export-group"><span>LYRICS / WORD TIMING</span><div id="lyric-export-links" class="export-links"></div></div>
+              <p class="export-note">ELRC and TTML include word-level timing when WhisperX alignment is available. LRC uses line timestamps.</p>
+            </div>
+            <div class="transcript-list" id="transcript-list"></div>
+          </section>
+
+          <section class="api-strip">
+            <div class="api-strip-icon">{ }</div><div><b>Local API is included</b><p>Integrate WhisperX with your own tools. REST endpoints and interactive docs are available on this machine.</p></div><a href="/docs" target="_blank" rel="noreferrer">Explore API <span>↗</span></a>
+          </section>
+        </section>
+      </div>
+      <footer><span>WHISPERX STUDIO <i>·</i> LOCAL BUILD</span><span>POWERED BY <a href="https://github.com/m-bain/WhisperX" target="_blank" rel="noreferrer">WHISPERX</a></span></footer>
+    </main>
+  </div>
+  <script src="/static/app.js?v=task-translate-api-v1-v2-20261217b"></script>
+</body>
+</html>

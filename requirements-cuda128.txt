@@ -1,0 +1,4 @@
+# Install CUDA 12.8 PyTorch wheels first, then requirements.txt.
+torch==2.8.0
+torchvision==0.23.0
+torchaudio==2.8.0

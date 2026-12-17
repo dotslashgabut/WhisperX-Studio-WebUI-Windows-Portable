@@ -1,0 +1,519 @@
+const $ = (id) => document.getElementById(id);
+let selectedFile = null;
+let activeJob = null;
+let activeJobKind = 'transcription';
+let latestTranscript = '';
+let polling = false;
+let playbackMedia = null;
+let playbackWords = [];
+let playbackSegments = [];
+let activeHighlight = null;
+let activeSegmentHighlight = null;
+let activeWordHighlight = null;
+let playbackFrame = 0;
+
+const prettyBytes = (bytes) => {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / (1024 ** i)).toFixed(i > 1 ? 2 : 1)} ${units[i]}`;
+};
+const safeText = (value) => String(value ?? '');
+const formatClock = (seconds) => {
+  const s = Math.max(0, Number(seconds || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = (s % 60).toFixed(2);
+  return h ? `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(Math.floor(sec)).padStart(2,'0')}` : `${String(m).padStart(2,'0')}:${String(Math.floor(sec)).padStart(2,'0')}`;
+};
+const formatPlaybackClock = (seconds) => {
+  const s = Math.max(0, Number(seconds || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = (s % 60).toFixed(2).padStart(5, '0');
+  return h ? `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${sec}` : `${String(m).padStart(2,'0')}:${sec}`;
+};
+
+async function checkHealth() {
+  try {
+    const response = await fetch('/api/health');
+    const data = await response.json();
+    const ready = data.whisperx_installed && data.torch_installed;
+    $('health-dot').style.background = ready ? 'var(--lime)' : 'var(--orange)';
+    $('health-label').textContent = ready ? 'LOCAL ENGINE READY' : 'ENGINE NEEDS SETUP';
+    $('runtime-version').textContent = `Py ${data.python || '—'}`;
+    $('runtime-device').textContent = data.cuda_available ? 'NVIDIA CUDA' : 'CPU';
+    $('runtime-engine').textContent = data.whisperx_installed ? `WhisperX ${data.whisperx_version || ''}` : 'Not installed';
+    $('health-message').textContent = data.cuda_available ? (data.cuda_device || 'CUDA ready') : (data.cuda_error ? 'CUDA libraries missing; CPU mode ready' : 'CPU inference available');
+    if (!ready) $('health-message').textContent = 'Run Setup_CPU.bat from the project folder';
+  } catch (error) {
+    $('health-label').textContent = 'LOCAL API OFFLINE';
+    $('health-message').textContent = 'Start the server with Start_WebUI.bat';
+    $('health-dot').style.background = 'var(--red)';
+  }
+}
+
+function setFile(file) {
+  if (!file) return;
+  selectedFile = file;
+  $('selected-name').textContent = file.name;
+  $('selected-size').textContent = prettyBytes(file.size);
+  $('selected-file').hidden = false;
+  $('dropzone').style.display = 'none';
+  $('transcribe').disabled = false;
+  $('progress-panel').hidden = true;
+  $('result-panel').hidden = true;
+}
+function clearFile() {
+  selectedFile = null;
+  $('file-input').value = '';
+  $('selected-file').hidden = true;
+  $('dropzone').style.display = 'flex';
+  $('transcribe').disabled = true;
+}
+$('browse-files').addEventListener('click', (event) => { event.stopPropagation(); $('file-input').click(); });
+$('dropzone').addEventListener('click', () => $('file-input').click());
+$('dropzone').addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('file-input').click(); } });
+$('file-input').addEventListener('change', (event) => setFile(event.target.files[0]));
+$('remove-file').addEventListener('click', clearFile);
+['dragenter','dragover'].forEach((name) => $('dropzone').addEventListener(name, (event) => { event.preventDefault(); $('dropzone').classList.add('dragover'); }));
+['dragleave','drop'].forEach((name) => $('dropzone').addEventListener(name, (event) => { event.preventDefault(); $('dropzone').classList.remove('dragover'); }));
+$('dropzone').addEventListener('drop', (event) => setFile(event.dataTransfer.files[0]));
+$('batch-size').addEventListener('input', () => $('batch-value').textContent = $('batch-size').value);
+$('diarize').addEventListener('change', () => $('token-box').hidden = !$('diarize').checked);
+function applyTaskMode() {
+  const translate = $('task-mode').value === 'translate';
+  $('task-mode-hint').textContent = translate
+    ? 'Translate speech into English. Translation text cannot be word-aligned to the original-language audio, so playback and lyric exports use segment timestamps.'
+    : 'Transcribe speech in its original language. Word-level alignment is available when supported.';
+  $('align').disabled = translate;
+  $('align-row').title = translate ? 'Word-level alignment is unavailable for translated text.' : '';
+  $('start-label').textContent = translate ? 'Start translation' : 'Start transcription';
+  $('progress-title').textContent = translate ? 'Preparing translation' : 'Preparing transcription';
+}
+$('task-mode').addEventListener('change', applyTaskMode);
+applyTaskMode();
+
+function showProgress(title='Working on your audio') {
+  $('progress-panel').hidden = false;
+  $('result-panel').hidden = true;
+  $('progress-title').textContent = title;
+  $('progress-percent').textContent = '0%';
+  $('progress-bar').style.width = '0%';
+  $('progress-message').textContent = 'Uploading file…';
+  $('progress-state').textContent = 'QUEUED';
+  $('abort-job').hidden = true;
+  $('abort-job').disabled = false;
+  $('abort-job').textContent = '■ Abort';
+  $('processing-spinner').classList.remove('done');
+  $('processing-spinner').style.display = 'inline-block';
+  $('error-message').hidden = true;
+}
+function updateProgress(job) {
+  const percent = Math.max(0, Math.min(100, Number(job.progress || 0)));
+  $('progress-percent').textContent = `${percent}%`;
+  $('progress-bar').style.width = `${percent}%`;
+  $('progress-message').textContent = job.message || 'Processing…';
+  $('progress-state').textContent = job.status === 'cancelling' ? 'ABORTING' : safeText(job.status).toUpperCase();
+  if (job.status === 'cancelling') {
+    $('abort-job').disabled = true;
+    $('abort-job').textContent = 'Aborting…';
+    $('progress-title').textContent = 'Abort requested';
+  }
+  if (job.status === 'cancelled') {
+    $('abort-job').hidden = true;
+    $('processing-spinner').style.display = 'none';
+    $('progress-title').textContent = 'Job aborted';
+    $('progress-message').textContent = job.message || 'The job was cancelled.';
+  }
+  if (job.status === 'completed') {
+    $('abort-job').hidden = true;
+    $('processing-spinner').classList.add('done');
+    $('progress-title').textContent = 'Your audio is ready';
+    $('processing-spinner').style.display = 'none';
+  }
+  if (job.status === 'failed') {
+    $('abort-job').hidden = true;
+    $('processing-spinner').style.display = 'none';
+    $('error-message').hidden = false;
+    $('error-message').textContent = job.error || 'Unknown error.';
+    $('progress-title').textContent = 'Something went wrong';
+  }
+}
+async function waitForJob(jobId) {
+  if (polling) return;
+  polling = true;
+  try {
+    while (true) {
+      const statusUrl = activeJobKind === 'model' ? `/api/jobs/${jobId}` : `/v2/audio/transcriptions/${jobId}`;
+      const response = await fetch(statusUrl);
+      const job = await response.json();
+      if (!response.ok) throw new Error(job.detail || 'Unable to read job status.');
+      updateProgress(job);
+      if (job.status === 'completed') {
+        if (job.result?.segments) renderResult(job.result);
+        break;
+      }
+      if (job.status === 'failed' || job.status === 'cancelled') break;
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    }
+  } catch (error) {
+    $('error-message').hidden = false;
+    $('error-message').textContent = error.message;
+  } finally {
+    polling = false;
+    $('abort-job').hidden = true;
+    $('abort-job').disabled = false;
+    $('abort-job').textContent = '■ Abort';
+    activeJob = null;
+    activeJobKind = 'transcription';
+    $('transcribe').disabled = !selectedFile;
+    $('download-model').disabled = false;
+  }
+}
+
+$('transcribe').addEventListener('click', async () => {
+  if (!selectedFile) return;
+  if ($('diarize').checked && !$('hf-token').value.trim()) {
+    $('token-box').hidden = false;
+    $('hf-token').focus();
+    return;
+  }
+  const form = new FormData();
+  form.append('file', selectedFile);
+  form.append('model', $('model').value);
+  form.append('device', $('device').value);
+  form.append('compute_type', $('compute').value);
+  form.append('language', $('language').value);
+  form.append('task', $('task-mode').value);
+  form.append('batch_size', $('batch-size').value);
+  form.append('align', $('task-mode').value === 'transcribe' && $('align').checked ? 'true' : 'false');
+  form.append('diarize', $('diarize').checked ? 'true' : 'false');
+  form.append('hf_token', $('hf-token').value);
+  form.append('min_speakers', $('min-speakers').value || '0');
+  form.append('max_speakers', $('max-speakers').value || '0');
+  $('transcribe').disabled = true;
+  $('download-model').disabled = true;
+  showProgress('Uploading your audio');
+  try {
+    const response = await fetch('/v2/audio/transcriptions', { method: 'POST', body: form });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Unable to start transcription.');
+    activeJob = data.job_id;
+    activeJobKind = 'transcription';
+    showProgress($('task-mode').value === 'translate' ? 'Translating speech into English' : 'Transcribing speech');
+    $('abort-job').hidden = false;
+    waitForJob(activeJob);
+  } catch (error) {
+    $('error-message').hidden = false;
+    $('error-message').textContent = error.message;
+    $('progress-title').textContent = 'Upload failed';
+    $('progress-state').textContent = 'FAILED';
+    $('transcribe').disabled = !selectedFile;
+    $('download-model').disabled = false;
+  }
+});
+
+$('abort-job').addEventListener('click', async () => {
+  const jobId = activeJob;
+  if (!jobId) return;
+  const button = $('abort-job');
+  button.disabled = true;
+  button.textContent = 'Aborting…';
+  try {
+    const abortUrl = activeJobKind === 'model' ? `/api/jobs/${jobId}/abort` : `/v2/audio/transcriptions/${jobId}/abort`;
+    const response = await fetch(abortUrl, { method: 'POST' });
+    const job = await response.json();
+    if (!response.ok) throw new Error(job.detail || 'Unable to abort this job.');
+    updateProgress(job);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = '■ Abort';
+    $('progress-message').textContent = `Abort failed: ${error.message}`;
+  }
+});
+
+function seekPlayback(seconds, autoplay = true) {
+  if (!playbackMedia || !Number.isFinite(Number(seconds))) return;
+  const target = Math.max(0, Number(seconds));
+  try {
+    playbackMedia.currentTime = target;
+    if (autoplay) playbackMedia.play().catch(() => {});
+  } catch (error) {
+    console.warn('Unable to seek playback:', error);
+  }
+}
+
+function playbackSyncFrame() {
+  syncPlayback();
+  if (playbackMedia && !playbackMedia.paused && !playbackMedia.ended) {
+    playbackFrame = requestAnimationFrame(playbackSyncFrame);
+  } else {
+    playbackFrame = 0;
+  }
+}
+
+function startPlaybackSync() {
+  if (!playbackFrame) playbackFrame = requestAnimationFrame(playbackSyncFrame);
+}
+
+function stopPlaybackSync() {
+  if (playbackFrame) cancelAnimationFrame(playbackFrame);
+  playbackFrame = 0;
+  syncPlayback();
+}
+
+function setNowPlayingLabel(text) {
+  const label = $('playback-current');
+  label.textContent = text;
+  // Keep the visual two-line clamp while making the complete text available on hover.
+  label.title = text;
+}
+
+function syncPlayback() {
+  if (!playbackMedia) return;
+  const current = Number(playbackMedia.currentTime || 0);
+  $('playback-time').textContent = `${formatPlaybackClock(current)} / ${formatPlaybackClock(playbackMedia.duration || 0)}`;
+
+  let currentSegment = null;
+  for (const item of playbackSegments) {
+    if (current >= item.start && current <= item.end) {
+      currentSegment = item;
+      break;
+    }
+  }
+
+  let currentWord = null;
+  if (currentSegment) {
+    const words = currentSegment.words;
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index];
+      const nextStart = words[index + 1]?.start;
+      const wordEnd = Number.isFinite(word.end) ? word.end : (Number.isFinite(nextStart) ? nextStart : currentSegment.end);
+      if (current >= word.start && current <= Math.max(word.start, wordEnd)) {
+        currentWord = word;
+        break;
+      }
+    }
+  }
+
+  const nextSegmentHighlight = currentSegment?.node || null;
+  const nextWordHighlight = currentWord?.node || null;
+  const nextScrollTarget = nextWordHighlight || nextSegmentHighlight;
+  if (activeSegmentHighlight !== nextSegmentHighlight) {
+    activeSegmentHighlight?.classList.remove('is-active');
+    nextSegmentHighlight?.classList.add('is-active');
+    activeSegmentHighlight = nextSegmentHighlight;
+  }
+  if (activeWordHighlight !== nextWordHighlight) {
+    activeWordHighlight?.classList.remove('is-active');
+    nextWordHighlight?.classList.add('is-active');
+    activeWordHighlight = nextWordHighlight;
+  }
+  if (activeHighlight !== nextScrollTarget) {
+    activeHighlight = nextScrollTarget;
+    if (nextScrollTarget && playbackMedia && !playbackMedia.paused) {
+      nextScrollTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  if (currentWord) {
+    const speaker = currentSegment?.speaker ? `${currentSegment.speaker}: ` : '';
+    setNowPlayingLabel(`${speaker}${currentWord.label.trim()}`);
+  } else if (currentSegment) {
+    const speaker = currentSegment.speaker ? `${currentSegment.speaker}: ` : '';
+    setNowPlayingLabel(`${speaker}${currentSegment.label}`);
+  } else {
+    setNowPlayingLabel(playbackMedia.paused ? 'Playback paused' : 'No timed text at this moment');
+  }
+}
+
+function renderPlayback(result) {
+  const host = $('playback-media');
+  host.replaceChildren();
+  playbackMedia = null;
+  playbackWords = [];
+  playbackSegments = [];
+  activeHighlight = null;
+  activeSegmentHighlight = null;
+  activeWordHighlight = null;
+  if (playbackFrame) cancelAnimationFrame(playbackFrame);
+  playbackFrame = 0;
+
+  if (!result.media_url) {
+    $('playback-panel').hidden = true;
+    return;
+  }
+
+  const extension = String(result.source_file || '').split('.').pop().toLowerCase();
+  const videoExtensions = new Set(['mp4', 'mkv', 'mov', 'webm', 'avi', 'mpeg', 'mpg']);
+  const media = document.createElement(videoExtensions.has(extension) ? 'video' : 'audio');
+  media.className = 'preview-player';
+  media.controls = true;
+  media.preload = 'metadata';
+  media.setAttribute('playsinline', '');
+  media.src = result.media_url;
+  media.addEventListener('timeupdate', syncPlayback);
+  media.addEventListener('seeked', syncPlayback);
+  media.addEventListener('loadedmetadata', syncPlayback);
+  media.addEventListener('play', startPlaybackSync);
+  media.addEventListener('pause', stopPlaybackSync);
+  media.addEventListener('ended', stopPlaybackSync);
+  host.appendChild(media);
+  playbackMedia = media;
+  $('playback-panel').hidden = false;
+
+  const hasWordTimes = (result.segments || []).some(segment =>
+    Array.isArray(segment.words) && segment.words.some(word =>
+      word.start !== undefined && word.start !== null && word.end !== undefined && word.end !== null &&
+      Number.isFinite(Number(word.start)) && Number.isFinite(Number(word.end))
+    )
+  );
+  $('sync-status').textContent = result.task === 'translate' ? 'SEGMENT-LEVEL SYNC · ENGLISH' : (hasWordTimes ? 'WORD-LEVEL SYNC' : 'LINE-LEVEL SYNC');
+  setNowPlayingLabel('Press play to follow the transcript');
+  $('playback-time').textContent = '00:00.00';
+}
+
+function renderResult(result) {
+  $('result-panel').hidden = false;
+  $('result-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const mins = Math.floor((result.duration || 0) / 60);
+  const secs = Math.floor((result.duration || 0) % 60);
+  $('result-meta').textContent = `${result.task === 'translate' ? 'TRANSLATED TO ENGLISH' : 'TRANSCRIBED'} · SOURCE ${safeText(result.source_language || result.language).toUpperCase()}  ·  ${mins}m ${secs}s  ·  ${safeText(result.model)}  ·  ${safeText(result.device).toUpperCase()}`;
+  $('result-panel').querySelector('h2').textContent = result.task === 'translate' ? 'English translation' : 'Your transcript';
+  const warnings = result.warnings || [];
+  $('warning-list').hidden = !warnings.length;
+  $('warning-list').replaceChildren(...warnings.map(warning => {
+    const div = document.createElement('div'); div.className = 'warning-item'; div.textContent = warning; return div;
+  }));
+  const links = result.files || {};
+  const makeExportLink = ([type, href]) => {
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.textContent = `↓ ${type.toUpperCase()}`;
+    anchor.download = '';
+    anchor.title = ({
+      lrc: 'Line-synced lyrics',
+      elrc: 'Enhanced LRC with word timestamps when aligned',
+      ttml: 'Timed Text Markup Language with timed word spans when aligned',
+    })[type] || `Download ${type.toUpperCase()}`;
+    return anchor;
+  };
+  const lyricTypes = new Set(['lrc', 'elrc', 'ttml']);
+  $('export-links').replaceChildren(...Object.entries(links).filter(([type]) => !lyricTypes.has(type)).map(makeExportLink));
+  $('lyric-export-links').replaceChildren(...Object.entries(links).filter(([type]) => lyricTypes.has(type)).map(makeExportLink));
+
+  renderPlayback(result);
+  const list = $('transcript-list');
+  list.replaceChildren();
+  playbackWords = [];
+  playbackSegments = [];
+  latestTranscript = (result.segments || []).map(segment => segment.text || '').join('\n');
+
+  for (const segment of (result.segments || [])) {
+    const start = Number(segment.start || 0);
+    const end = Number(segment.end ?? start);
+    const row = document.createElement('div');
+    row.className = 'segment';
+    row.dataset.start = String(start);
+    row.dataset.end = String(end);
+
+    const time = document.createElement('button');
+    time.type = 'button';
+    time.className = 'segment-time';
+    time.textContent = `${formatClock(start)} — ${formatClock(end)}`;
+    time.title = 'Play from this line';
+    time.addEventListener('click', () => seekPlayback(start));
+
+    const body = document.createElement('div');
+    body.className = 'segment-body';
+    const speakerId = segment.speaker || segment.speaker_id;
+    if (speakerId) {
+      const speaker = document.createElement('span');
+      speaker.className = 'segment-speaker';
+      speaker.textContent = speakerId;
+      body.appendChild(speaker);
+    }
+
+    const text = document.createElement('div');
+    text.className = 'segment-text';
+    const alignedWords = [];
+    if (Array.isArray(segment.words) && segment.words.length) {
+      for (const word of segment.words) {
+        const wordLabel = String(word.word || word.text || '');
+        if (!wordLabel) continue;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'word-chip';
+        chip.textContent = wordLabel;
+        const wordStart = Number(word.start);
+        const wordEnd = Number(word.end);
+        const hasStart = word.start !== undefined && word.start !== null && Number.isFinite(wordStart);
+        const hasEnd = word.end !== undefined && word.end !== null && Number.isFinite(wordEnd);
+        if (hasStart) {
+          chip.title = hasEnd ? `${formatClock(wordStart)} – ${formatClock(wordEnd)} · click to play` : `${formatClock(wordStart)} · click to play`;
+          chip.addEventListener('click', () => seekPlayback(wordStart));
+          alignedWords.push({ start: wordStart, end: hasEnd ? wordEnd : null, label: wordLabel, node: chip });
+        } else {
+          chip.disabled = true;
+          chip.title = 'No word-level timestamp available';
+        }
+        text.appendChild(chip);
+      }
+    }
+    if (!text.childNodes.length) {
+      const plain = document.createElement('button');
+      plain.type = 'button';
+      plain.className = 'segment-plain';
+      plain.textContent = segment.text || '';
+      plain.addEventListener('click', () => seekPlayback(start));
+      text.appendChild(plain);
+    }
+    body.appendChild(text);
+    row.append(time, body);
+    list.appendChild(row);
+    playbackSegments.push({
+      start,
+      end,
+      label: String(segment.text || ''),
+      speaker: speakerId ? String(speakerId) : '',
+      node: row,
+      words: alignedWords,
+    });
+  }
+  if (!result.segments?.length) list.textContent = 'No speech segments were detected.';
+  syncPlayback();
+}
+
+$('copy-transcript').addEventListener('click', async () => {
+  if (!latestTranscript) return;
+  try {
+    await navigator.clipboard.writeText(latestTranscript);
+    $('copy-transcript').textContent = '✓ Copied';
+    setTimeout(() => $('copy-transcript').textContent = '▢ Copy text', 1600);
+  } catch { $('copy-transcript').textContent = 'Copy unavailable'; }
+});
+
+$('download-model').addEventListener('click', async () => {
+  const button = $('download-model');
+  button.disabled = true;
+  $('transcribe').disabled = true;
+  button.textContent = 'Starting…';
+  showProgress(`Downloading ${$('model').value}`);
+  try {
+    const form = new FormData(); form.append('model', $('model').value);
+    activeJobKind = 'model';
+    const response = await fetch('/api/models/download', { method: 'POST', body: form });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Unable to start model download.');
+    activeJob = data.job_id;
+    showProgress(`Downloading ${$('model').value}`);
+    $('abort-job').hidden = false;
+    waitForJob(activeJob);
+  } catch (error) {
+    $('error-message').hidden = false; $('error-message').textContent = error.message;
+    $('progress-title').textContent = 'Model download failed';
+    button.disabled = false;
+    $('transcribe').disabled = !selectedFile;
+    button.textContent = '↓ Download model';
+  }
+});
+
+checkHealth();
+setInterval(checkHealth, 30000);

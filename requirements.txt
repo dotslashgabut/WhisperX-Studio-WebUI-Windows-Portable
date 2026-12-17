@@ -1,0 +1,7 @@
+# WhisperX release compatible with torch 2.8.x; Python 3.11 is used by the portable setup.
+whisperx==3.8.6
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+python-multipart>=0.0.20,<1
+# Matches WhisperX 3.8.x's PyTorch 2.8 dependency and avoids the TorchCodec ABI drift.
+torchcodec==0.7.0
