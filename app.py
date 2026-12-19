@@ -17,6 +17,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -156,8 +157,43 @@ if os.name == "nt" and FFMPEG_BIN.exists():
 app = FastAPI(
     title="WhisperX Local API",
     description="Local transcription and English translation API and browser interface backed by WhisperX. Includes synchronous OpenAI-style v1 routes, asynchronous WhisperX v2 jobs, and legacy /api routes.",
-    version="1.5.0",
+    version="1.5.1",
 )
+
+# Allow a frontend served from another local development port (for example
+# http://localhost:3000) to call this API at http://127.0.0.1:8765.
+# The regex is deliberately limited to localhost/127.0.0.1; do not use '*'
+# together with credentials for a local service. Additional trusted origins
+# (for example a LAN-hosted frontend) can be added via
+# WHISPERX_CORS_ORIGINS="https://app.example.test,http://192.168.1.20:3000".
+def _cors_origins_from_environment() -> list[str]:
+    raw = os.environ.get("WHISPERX_CORS_ORIGINS", "").strip()
+    if raw:
+        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins_from_environment(),
+    # Permit any port on loopback for local dev servers while rejecting
+    # arbitrary remote origins unless explicitly listed above.
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=[
+        "Content-Disposition", "Content-Length", "Accept-Ranges",
+        "Content-Range", "X-Request-ID",
+    ],
+    max_age=600,
+)
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 JOBS: dict[str, dict[str, Any]] = {}

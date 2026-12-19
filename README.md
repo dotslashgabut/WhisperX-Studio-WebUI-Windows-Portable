@@ -187,3 +187,32 @@ The main Web UI now creates a local browser preview as soon as an audio/video fi
 The **Auto fallback to Small** option is enabled by default. If model loading or ASR inference raises a recognized memory-pressure error, the worker releases the failed model, runs garbage collection, clears the CUDA cache, and retries larger-than-Small requests with the official Whisper `small` model at batch size 1. It first retries on the selected device; if CUDA still runs out of memory, it retries Small on CPU with INT8. If the selected model is already `small`, the recovery path can retry Small with batch size 1 and/or on CPU/INT8. If the user selected `base` or `tiny`, the app does not upgrade to a larger model; it keeps that selected model and tries a safer batch size, precision, or CPU device. The retry occurs in the same worker process; the Web UI/API server does not restart. The selected and effective model are reported in the job result, and a warning is included in the transcript metadata. Disable the checkbox or send `auto_fallback=false` to turn this off.
 
 There is no official WhisperX/Whisper `nano` checkpoint in the supported model list. Small is the default/balanced fallback target for larger models; requests for Tiny or Base are kept at their selected size. Fallback is limited to memory-related errors; missing model files, invalid settings, missing DLLs, and other unrelated failures remain visible as errors instead of being silently hidden.
+
+## Calling the API from another local port (CORS)
+
+WhisperX Studio listens on `http://127.0.0.1:8765`. Browsers treat a frontend
+on another port (for example `http://localhost:3000`) as a different origin.
+The API now enables CORS for `localhost` and `127.0.0.1` on local development
+ports, including ports `3000` and `5173`. This applies to the v1, v2, legacy
+`/api`, media, and export routes, including browser preflight requests.
+
+Example from a frontend running on port 3000:
+
+```js
+const response = await fetch("http://127.0.0.1:8765/api/health");
+const health = await response.json();
+```
+
+To permit additional trusted origins, set `WHISPERX_CORS_ORIGINS` before
+starting the server. Separate multiple origins with commas and include the
+scheme and port, for example in CMD:
+
+```bat
+set WHISPERX_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,https://my-trusted-app.example
+Start_WebUI.bat
+```
+
+CORS only controls which browser origins may read API responses; it is not
+authentication. Keep the API bound to `127.0.0.1` for same-PC development.
+Do not expose it to a network or add untrusted origins unless you also add
+authentication and appropriate network protections.

@@ -99,13 +99,33 @@
     }
     const type = response.headers.get('content-type') || '';
     const payload = type.includes('application/json') ? await response.json() : await response.text();
-    if (!response.ok) throw new Error((payload && payload.detail) || (typeof payload === 'string' ? payload : `HTTP ${response.status}`));
+    if (!response.ok) {
+      if (typeof payload === 'string' && looksLikeHtml(payload, type)) throw new Error(`HTTP ${response.status} from ${apiBase()} — the server answered with a web page, not the WhisperX API. Wrong port or wrong server? Set API BASE URL to the WhisperX API (default http://127.0.0.1:8765) and press Connect.`);
+      const detail = payload && payload.detail;
+      throw new Error((detail ? (typeof detail === 'string' ? detail : JSON.stringify(detail)) : '') || (typeof payload === 'string' && payload.trim() ? payload.trim().slice(0,300) : `HTTP ${response.status}`));
+    }
     return payload;
+  }
+  function looksLikeHtml(text, type=''){ return /text\/html/i.test(type) || /^\s*(<!doctype\s+html|<html|<head|<body|<\?xml)/i.test(String(text)); }
+  async function probeBase(base){
+    try{
+      const r = await fetch(new URL('api/health', base.replace(/\/+$/,'') + '/').toString(), {cache:'no-store'});
+      if (!r.ok || !(r.headers.get('content-type')||'').includes('application/json')) return false;
+      const j = await r.json();
+      return !!j && typeof j === 'object' && 'status' in j;
+    }catch(_){ return false; }
+  }
+  async function autoPickBase(){
+    const fallback = 'http://127.0.0.1:8765';
+    const candidates = [...new Set([$('apiBase').value.trim().replace(/\/+$/,''), fallback, 'http://localhost:8765'].filter(Boolean))];
+    for (const base of candidates){ if (await probeBase(base)) { $('apiBase').value = base; return base; } }
+    return null;
   }
   async function connect(){
     $('docsText').textContent = `${apiBase()}/docs`;
     try{
       const [health, models] = await Promise.all([request('/api/health'),request('/api/models')]);
+      if (!health || typeof health !== 'object' || typeof models !== 'object') throw new Error(`${apiBase()} did not return API JSON (got a web page instead). This is not the WhisperX API — check the port in API BASE URL (default http://127.0.0.1:8765).`);
       const ready = health.status === 'ok';
       setHealth(ready, `Python ${health.python || '—'} · PyTorch ${health.torch_version || (health.torch_installed ? 'installed' : 'missing')} · WhisperX ${health.whisperx_version || (health.whisperx_installed ? 'installed' : 'missing')} · CUDA ${health.cuda_available ? 'available' : 'not available'}`);
       if (Array.isArray(models.models) && models.models.length){
@@ -219,7 +239,10 @@
     setNow('Press play to follow the transcript');$('playTime').textContent='00:00.00';$('results').scrollIntoView({behavior:'smooth',block:'start'});
   }
   $('copyBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(transcriptText);$('copyBtn').textContent='Copied ✓';setTimeout(()=>$('copyBtn').textContent='Copy transcript',1400);}catch{$('copyBtn').textContent='Copy unavailable';}});
-  connect();
+  (async()=>{
+    if (location.protocol === 'http:' || location.protocol === 'https:') await autoPickBase();
+    connect();
+  })();
   window.addEventListener('beforeunload',()=>{if(player)player.pause();if(sourcePreviewPlayer)sourcePreviewPlayer.pause();if(sourcePreviewUrl)URL.revokeObjectURL(sourcePreviewUrl);clearTimeout(pollTimer);});
 })();
 </script>

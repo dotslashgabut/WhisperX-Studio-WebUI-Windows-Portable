@@ -1,0 +1,21 @@
+WhisperX Studio - CORS update
+
+Purpose
+-------
+Allow a browser frontend served from another local port (for example
+http://localhost:3000) to call the API at http://127.0.0.1:8765.
+
+Install
+-------
+1. Stop WhisperX Studio.
+2. Extract this patch into the existing project root, preserving the
+   whisperx-local-webui folder structure (or copy the included files into
+   your corresponding project paths).
+3. Overwrite app.py and Start_WebUI.bat.
+4. Restart Start_WebUI.bat.
+
+By default, localhost and 127.0.0.1 browser origins on local ports are allowed.
+For additional origins, set WHISPERX_CORS_ORIGINS to a comma-separated list
+of full origins (scheme + host + port) before starting the server.
+
+The API remains bound to 127.0.0.1. CORS is not authentication.

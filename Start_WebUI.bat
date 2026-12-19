@@ -10,6 +10,8 @@ set "TORCH_HOME=%ROOT%\models\torch"
 set "XDG_CACHE_HOME=%ROOT%\cache"
 set "HF_HUB_DISABLE_TELEMETRY=1"
 if not defined WHISPERX_OFFLINE_MODE set "WHISPERX_OFFLINE_MODE=auto"
+REM CORS allows local dev frontends (localhost/127.0.0.1 on any port) by default.
+REM Add comma-separated extra trusted origins with WHISPERX_CORS_ORIGINS if needed.
 if exist "%ROOT%\tools\ffmpeg\bin" set "PATH=%ROOT%\tools\ffmpeg\bin;%PATH%"
 
 if not exist "%PY%" (
@@ -17,20 +19,46 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-"%PY%" -c "import whisperx, fastapi, uvicorn" >nul 2>&1
+
+REM Fast dependency presence check: do not import Torch/WhisperX twice at startup.
+"%PY%" -c "import importlib.util,sys; names=('whisperx','fastapi','uvicorn'); missing=[n for n in names if importlib.util.find_spec(n) is None]; print('Missing packages: '+', '.join(missing)) if missing else None; sys.exit(bool(missing))"
 if errorlevel 1 (
   echo WhisperX dependencies are missing or broken. Run Setup.bat again.
   pause
   exit /b 1
 )
+
 echo.
-echo  WhisperX Studio is starting...
+echo  WhisperX Studio launcher
 echo  Local UI : http://127.0.0.1:8765
 echo  Local API: http://127.0.0.1:8765/api
-echo  HF mode  : %WHISPERX_OFFLINE_MODE% (auto detects offline and uses local cache)
- echo API docs : http://127.0.0.1:8765/docs
-echo  Press CTRL+C in this window to stop the server.
+echo  API docs : http://127.0.0.1:8765/docs
+echo  CORS     : localhost / 127.0.0.1 development origins enabled
+echo  HF mode  : %WHISPERX_OFFLINE_MODE%
 echo.
-start "" "http://127.0.0.1:8765"
-"%PY%" -m uvicorn app:app --host 127.0.0.1 --port 8765 --workers 1
+
+REM Avoid launching a duplicate server if this instance is already healthy.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $r=Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/health' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; exit 1" >nul 2>&1
+if errorlevel 1 (
+  echo Starting API server in a separate console window...
+  start "WhisperX Studio Server" "%ComSpec%" /k ""%PY%" -m uvicorn app:app --host 127.0.0.1 --port 8765 --workers 1"
+) else (
+  echo An existing WhisperX Studio server is already responding.
+)
+
+echo Waiting for WhisperX to finish startup and become ready...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\tools\Wait_For_WebUI.ps1" -TimeoutSeconds 180
+if errorlevel 1 (
+  echo.
+  echo ERROR: WhisperX did not become ready within 180 seconds.
+  echo Check the "WhisperX Studio Server" console window for the Python traceback.
+  echo Do not reinstall immediately; first inspect the server console error.
+  pause
+  exit /b 1
+)
+echo.
+echo WhisperX Studio is ready. The browser has been opened.
+echo Keep the "WhisperX Studio Server" console open while using the app.
+echo Close that server window or press CTRL+C there to stop WhisperX Studio.
+echo.
 pause

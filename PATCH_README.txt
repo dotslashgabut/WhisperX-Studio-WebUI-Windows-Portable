@@ -26,3 +26,12 @@ Offline mode:
   repeated Hugging Face download attempts.
 
 No Python, PyTorch, WhisperX, FFmpeg, or model files are included in this patch.
+
+
+STARTUP FIX (2026-12-19)
+- The launcher no longer opens the browser before Uvicorn is ready.
+- It performs a fast import-spec check instead of importing WhisperX/Torch twice.
+- It starts the API in its own console and waits for /api/health (up to 180 seconds).
+- The browser opens only after the health endpoint returns HTTP 200.
+- If startup times out, inspect the visible WhisperX Studio Server console for the real traceback.
+- If the API is already running, the launcher reuses it instead of starting a duplicate process.
