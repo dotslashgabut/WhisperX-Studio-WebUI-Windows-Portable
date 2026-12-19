@@ -85,6 +85,19 @@ async function checkHealth() {
   }
 }
 
+function setUploadPreviewButton(state) {
+  const button = $('upload-preview-toggle');
+  const icons = {
+    play: '<svg class="preview-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>',
+    pause: '<svg class="preview-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.5h3.5v13H7.5zM13 5.5h3.5v13H13z"/></svg>',
+    loading: '<svg class="preview-icon is-loading" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>'
+  };
+  const labels = { play: 'Play preview', pause: 'Pause preview', loading: 'Loading preview', unavailable: 'Preview unavailable' };
+  button.innerHTML = icons[state] || icons.play;
+  button.setAttribute('aria-label', labels[state] || labels.play);
+  button.title = labels[state] || labels.play;
+}
+
 function clearUploadPreview() {
   if (uploadPreviewMedia) {
     uploadPreviewMedia.pause();
@@ -97,7 +110,7 @@ function clearUploadPreview() {
   uploadPreviewUrl = null;
   $('upload-preview').hidden = true;
   $('upload-preview-toggle').disabled = true;
-  $('upload-preview-toggle').textContent = '▶ Play';
+  setUploadPreviewButton('play');
   $('upload-preview-seek').value = '0';
   $('upload-preview-seek').disabled = true;
   $('upload-preview-time').textContent = '00:00 / 00:00';
@@ -115,7 +128,7 @@ function updateUploadPreview() {
   const current = Number(uploadPreviewMedia.currentTime) || 0;
   $('upload-preview-time').textContent = `${formatPreviewTime(current)} / ${formatPreviewTime(duration)}`;
   $('upload-preview-seek').value = duration > 0 ? String(Math.round(current / duration * 1000)) : '0';
-  $('upload-preview-toggle').textContent = uploadPreviewMedia.paused || uploadPreviewMedia.ended ? '▶ Play' : 'Ⅱ Pause';
+  setUploadPreviewButton(uploadPreviewMedia.paused || uploadPreviewMedia.ended ? 'play' : 'pause');
 }
 function prepareUploadPreview(file) {
   clearUploadPreview();
@@ -141,12 +154,13 @@ function prepareUploadPreview(file) {
     $('upload-preview-error').hidden = false;
     $('upload-preview-error').textContent = 'This browser cannot preview the selected media codec. You can still submit the file to WhisperX.';
     $('upload-preview-toggle').disabled = true;
+    setUploadPreviewButton('unavailable');
   });
   $('upload-preview-media').appendChild(media);
   uploadPreviewMedia = media;
   $('upload-preview').hidden = false;
   $('upload-preview-toggle').disabled = true;
-  $('upload-preview-toggle').textContent = 'Loading preview…';
+  setUploadPreviewButton('loading');
 }
 function setFile(file) {
   if (!file) return;

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101216" />
   <title>WhisperX Studio · Local</title>
-  <link rel="stylesheet" href="/static/style.css?v=upload-preview-small-fallback-20261219c" />
+  <link rel="stylesheet" href="/static/style.css?v=svg-preview-toggle-20261219d" />
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -117,7 +117,7 @@
               <div class="file-type-icon">♫</div><div class="selected-meta"><b id="selected-name">audio.mp3</b><small id="selected-size">0 MB</small></div><button class="remove-file" id="remove-file" aria-label="Remove file">×</button>
             </div>
             <section class="upload-preview" id="upload-preview" hidden aria-label="Preview selected media before transcription">
-              <div class="upload-preview-head"><div><small>PREVIEW BEFORE PROCESSING</small><span>Check your audio or video before sending it to WhisperX.</span></div><button class="preview-toggle" id="upload-preview-toggle" type="button" disabled>▶ Play</button></div>
+              <div class="upload-preview-head"><div><small>PREVIEW BEFORE PROCESSING</small><span>Check your audio or video before sending it to WhisperX.</span></div><button class="preview-toggle" id="upload-preview-toggle" type="button" disabled aria-label="Play preview" title="Play preview"><svg class="preview-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg></button></div>
               <div class="upload-preview-media" id="upload-preview-media"></div>
               <div class="upload-preview-seek"><input id="upload-preview-seek" type="range" min="0" max="1000" value="0" disabled aria-label="Preview position"/><time id="upload-preview-time">00:00 / 00:00</time></div>
               <p class="upload-preview-error" id="upload-preview-error" hidden></p>
@@ -163,6 +163,6 @@
       <footer><span>WHISPERX STUDIO <i>·</i> LOCAL BUILD</span><span>POWERED BY <a href="https://github.com/m-bain/WhisperX" target="_blank" rel="noreferrer">WHISPERX</a></span></footer>
     </main>
   </div>
-  <script src="/static/app.js?v=upload-preview-small-fallback-20261219c"></script>
+  <script src="/static/app.js?v=svg-preview-toggle-20261219d"></script>
 </body>
 </html>

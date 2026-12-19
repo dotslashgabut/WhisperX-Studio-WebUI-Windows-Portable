@@ -51,9 +51,13 @@ video.preview-player{height:auto;max-height:380px;background:#090b0d}
 .upload-preview-head>div{display:flex;flex-direction:column;gap:4px;min-width:0}
 .upload-preview-head small{font:9px var(--mono);letter-spacing:1px;color:#a8c27f}
 .upload-preview-head span{color:#8f9a8b;font-size:10px;line-height:1.45}
-.preview-toggle{flex:0 0 auto;border:1px solid #5c7045;background:#26321f;color:var(--lime);border-radius:7px;padding:8px 12px;font:600 10px var(--mono);cursor:pointer;min-width:92px}
-.preview-toggle:hover:not(:disabled){background:#34452a;border-color:var(--lime)}
-.preview-toggle:disabled{opacity:.45;cursor:wait}
+.preview-toggle{flex:0 0 38px;width:38px;height:38px;display:grid;place-items:center;border:1px solid #526440;background:#26321f;color:var(--lime);border-radius:11px;padding:0;cursor:pointer;transition:background .16s,border-color .16s,transform .16s,opacity .16s}
+.preview-toggle:hover:not(:disabled){background:#34452a;border-color:var(--lime);transform:translateY(-1px)}
+.preview-toggle:active:not(:disabled){transform:scale(.96)}
+.preview-toggle:disabled{opacity:.45;cursor:wait;transform:none}
+.preview-toggle .preview-icon{width:18px;height:18px;display:block;fill:currentColor;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.preview-toggle .preview-icon.is-loading{fill:none;stroke-width:2;stroke-dasharray:34 18;animation:preview-icon-spin .8s linear infinite}
+@keyframes preview-icon-spin{to{transform:rotate(360deg)}}
 .upload-preview-media{width:100%;min-width:0}
 .upload-preview-player{display:block;width:100%;max-width:100%;height:40px;accent-color:var(--lime);border-radius:6px}
 video.upload-preview-player{height:auto;max-height:230px;background:#080a0c;object-fit:contain}
@@ -63,4 +67,4 @@ video.upload-preview-player{height:auto;max-height:230px;background:#080a0c;obje
 .upload-preview-error{margin:7px 0 0;color:#f3bd8e;font-size:10px;line-height:1.5}
 .fallback-option{margin-top:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.055)}
 .fallback-option .option-copy small{max-width:290px;line-height:1.5}
-@media(max-width:520px){.upload-preview{padding:11px}.upload-preview-head{align-items:flex-start}.preview-toggle{padding:8px 9px;min-width:83px}.upload-preview-head span{font-size:9px}}
+@media(max-width:520px){.upload-preview{padding:11px}.upload-preview-head{align-items:center}.upload-preview-head span{font-size:9px}}
