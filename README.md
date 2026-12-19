@@ -169,3 +169,12 @@ Speaker diarization needs a Hugging Face account/token and acceptance of the gat
 - This is a local developer utility, not a public multi-user server. It has no login because it is deliberately bound to loopback only. Do not change the host to `0.0.0.0` without adding authentication and appropriate security controls.
 - Setup and initial model downloads require internet access. Transcription itself runs locally once the dependencies and models are downloaded.
 - WhisperX is an upstream project with its own license and model dependencies. Review the respective model licenses/terms for your use case.
+
+
+## Upload preview and automatic low-memory fallback
+
+The main Web UI now creates a local browser preview as soon as an audio/video file is selected. Use **Play / Pause** and the seek slider to inspect the file before uploading it for processing. The preview uses a browser object URL; it does not upload the media until Start is pressed. If the browser cannot decode the file's codec, the preview shows a notice but the file can still be sent to WhisperX.
+
+The **Auto fallback to Small** option is enabled by default. If model loading or ASR inference raises a recognized memory-pressure error, the worker releases the failed model, runs garbage collection, clears the CUDA cache, and retries larger-than-Small requests with the official Whisper `small` model at batch size 1. It first retries on the selected device; if CUDA still runs out of memory, it retries Small on CPU with INT8. If the selected model is already `small`, the recovery path can retry Small with batch size 1 and/or on CPU/INT8. If the user selected `base` or `tiny`, the app does not upgrade to a larger model; it keeps that selected model and tries a safer batch size, precision, or CPU device. The retry occurs in the same worker process; the Web UI/API server does not restart. The selected and effective model are reported in the job result, and a warning is included in the transcript metadata. Disable the checkbox or send `auto_fallback=false` to turn this off.
+
+There is no official WhisperX/Whisper `nano` checkpoint in the supported model list. Small is the default/balanced fallback target for larger models; requests for Tiny or Base are kept at their selected size. Fallback is limited to memory-related errors; missing model files, invalid settings, missing DLLs, and other unrelated failures remain visible as errors instead of being silently hidden.

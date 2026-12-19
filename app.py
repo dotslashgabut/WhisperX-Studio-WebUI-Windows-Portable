@@ -51,7 +51,7 @@ if os.name == "nt" and FFMPEG_BIN.exists():
 app = FastAPI(
     title="WhisperX Local API",
     description="Local transcription and English translation API and browser interface backed by WhisperX. Includes synchronous OpenAI-style v1 routes, asynchronous WhisperX v2 jobs, and legacy /api routes.",
-    version="1.3.0",
+    version="1.4.0",
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -113,6 +113,51 @@ def clean_error(exc: BaseException, secret: str | None = None) -> str:
     if secret:
         message = message.replace(secret, "[redacted token]")
     return message[:3000]
+
+
+_MEMORY_ERROR_MARKERS = (
+    "out of memory",
+    "not enough memory",
+    "failed to allocate",
+    "cannot allocate memory",
+    "can't allocate memory",
+    "bad allocation",
+    "bad_alloc",
+    "std::bad_alloc",
+    "cublas_status_alloc_failed",
+    "cuda error: memory allocation",
+    "cuda malloc",
+    "memory allocation failed",
+    "allocator ran out",
+)
+
+
+def is_memory_pressure_error(exc: BaseException) -> bool:
+    """Return True only for errors that plausibly improve with a smaller model."""
+    if isinstance(exc, MemoryError):
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _MEMORY_ERROR_MARKERS)
+
+
+def clear_inference_memory(torch_module: Any) -> None:
+    """Release Python model references and ask CUDA to release cached blocks."""
+    gc.collect()
+    try:
+        if torch_module is not None and torch_module.cuda.is_available():
+            torch_module.cuda.empty_cache()
+            try:
+                torch_module.cuda.ipc_collect()
+            except Exception:
+                pass
+    except Exception:
+        # Cleanup is best-effort; never hide the original inference error.
+        pass
+
+
+def is_memory_pressure_error_text(message: str) -> bool:
+    lower = str(message).lower()
+    return any(marker in lower for marker in _MEMORY_ERROR_MARKERS)
 
 
 def ctranslate2_cuda_ready() -> tuple[bool, str | None]:
@@ -351,6 +396,7 @@ def run_transcription(
     min_speakers: int | None,
     max_speakers: int | None,
     task: str = "transcribe",
+    auto_fallback: bool = True,
 ) -> None:
     try:
         check_job_abort(job_id)
@@ -383,42 +429,163 @@ def run_transcription(
         else:
             compute_type = compute_choice
 
-        set_job(
-            job_id,
-            progress=12,
-            message=f"Loading {model_name} on {device.upper()} ({compute_type})…",
-            device=device,
-        )
-        check_job_abort(job_id)
-        model = whisperx.load_model(
-            model_name,
-            device,
-            compute_type=compute_type,
-            download_root=str(ASR_MODEL_DIR),
-            task=task,
-        )
-        check_job_abort(job_id)
+        requested_model = model_name
+        effective_batch_size = max(1, min(int(batch_size), 64))
+        fallback_used = False
+        fallback_reason: str | None = None
 
         action_label = "translating speech into English" if task == "translate" else "running speech recognition"
-        set_job(job_id, progress=26, message=f"Reading audio and {action_label}…")
+        set_job(job_id, progress=8, message=f"Reading audio and {action_label}…")
         audio = whisperx.load_audio(str(audio_path))
         check_job_abort(job_id)
         duration = float(len(audio)) / 16000.0
-        asr_result = model.transcribe(
-            audio,
-            batch_size=max(1, min(int(batch_size), 64)),
-            language=language,
-            task=task,
-        )
-        check_job_abort(job_id)
-        del model
-        gc.collect()
-        if device == "cuda":
-            torch.cuda.empty_cache()
+
+        def run_asr_once(model_to_load: str, device_to_use: str, compute_to_use: str, batch_to_use: int, progress: int) -> dict[str, Any]:
+            loaded_model = None
+            set_job(
+                job_id,
+                progress=progress,
+                message=f"Loading {model_to_load} on {device_to_use.upper()} ({compute_to_use})…",
+                model=model_to_load,
+                device=device_to_use,
+            )
+            try:
+                check_job_abort(job_id)
+                loaded_model = whisperx.load_model(
+                    model_to_load,
+                    device_to_use,
+                    compute_type=compute_to_use,
+                    download_root=str(ASR_MODEL_DIR),
+                    task=task,
+                )
+                check_job_abort(job_id)
+                set_job(job_id, progress=min(progress + 12, 38), message=f"Running {action_label} with {model_to_load}…")
+                result = loaded_model.transcribe(
+                    audio,
+                    batch_size=batch_to_use,
+                    language=language,
+                    task=task,
+                )
+                check_job_abort(job_id)
+                return result
+            finally:
+                # A failed load/inference may leave a partially-created model.
+                loaded_model = None
+                clear_inference_memory(torch)
+
+        try:
+            asr_result = run_asr_once(model_name, device, compute_type, effective_batch_size, 12)
+        except Exception as primary_exc:
+            if not auto_fallback or not is_memory_pressure_error(primary_exc):
+                raise
+
+            fallback_reason = clean_error(primary_exc)
+            # Drop the traceback before collecting memory: it can retain frames
+            # from native model initialization and inference.
+            try:
+                primary_exc.__traceback__ = None
+            except Exception:
+                pass
+            del primary_exc
+            clear_inference_memory(torch)
+
+            # Small is the default/balanced recovery target. Never move a user
+            # who explicitly selected Tiny or Base up to a larger model: for
+            # those requests, retry the same model with a safer batch/precision.
+            model_rank = {"tiny": 0, "base": 1, "small": 2, "medium": 3, "turbo": 4, "large-v2": 5, "large-v3": 5}
+            fallback_model = "small" if model_rank.get(requested_model, 2) > model_rank["small"] else requested_model
+            fallback_cuda_compute = (
+                compute_type
+                if compute_type in {"int8", "int8_float16"}
+                else ("float16" if device == "cuda" else "int8")
+            )
+
+            fallback_candidates: list[tuple[str, str, str]] = []
+            # First try the fallback model on the selected device with batch=1.
+            # This is especially useful when the original OOM was caused by
+            # batch size rather than model loading.
+            first_candidate = (fallback_model, device, fallback_cuda_compute)
+            if first_candidate != (model_name, device, compute_type) or effective_batch_size > 1:
+                fallback_candidates.append(first_candidate)
+
+            # If CUDA still cannot fit the fallback model, retry it on CPU/INT8.
+            if device == "cuda":
+                fallback_candidates.append((fallback_model, "cpu", "int8"))
+            # For a custom CPU precision, try INT8 as a lower-memory alternative.
+            elif compute_type != "int8":
+                fallback_candidates.append((fallback_model, "cpu", "int8"))
+
+            # Avoid duplicate retries when the requested configuration already
+            # is the smallest/default CPU INT8 configuration.
+            fallback_candidates = list(dict.fromkeys(fallback_candidates))
+
+            if not fallback_candidates:
+                raise RuntimeError(
+                    f"The '{requested_model}' model already uses the Small-or-smaller fallback policy "
+                    "and still ran out of memory. Close other memory-heavy applications or use a machine "
+                    "with more available RAM/VRAM."
+                ) from None
+
+            asr_result = None
+            retry_errors: list[str] = []
+            for retry_index, (fallback_model, fallback_device, fallback_compute) in enumerate(fallback_candidates):
+                check_job_abort(job_id)
+                fallback_used = True
+                fallback_batch = 1
+                fallback_message = (
+                    f"{requested_model} ran out of memory. Releasing resources and retrying with "
+                    f"{fallback_model.title()} on {fallback_device.upper()} (batch size 1)…"
+                )
+                set_job(
+                    job_id,
+                    progress=14 + retry_index * 5,
+                    message=fallback_message,
+                    requested_model=requested_model,
+                    fallback_used=True,
+                    device=fallback_device,
+                    model=fallback_model,
+                )
+                try:
+                    asr_result = run_asr_once(
+                        fallback_model,
+                        fallback_device,
+                        fallback_compute,
+                        fallback_batch,
+                        19 + retry_index * 5,
+                    )
+                    model_name = fallback_model
+                    device = fallback_device
+                    compute_type = fallback_compute
+                    effective_batch_size = fallback_batch
+                    break
+                except Exception as retry_exc:
+                    retry_message = clean_error(retry_exc)
+                    try:
+                        retry_exc.__traceback__ = None
+                    except Exception:
+                        pass
+                    del retry_exc
+                    clear_inference_memory(torch)
+                    retry_errors.append(f"{fallback_device.upper()}: {retry_message}")
+                    # CPU retry is only useful for another memory-related CUDA
+                    # failure. Do not mask unrelated missing-DLL/model errors.
+                    if not is_memory_pressure_error_text(retry_message):
+                        break
+
+            if asr_result is None:
+                detail = "; ".join(retry_errors) or "No fallback model could be attempted."
+                raise RuntimeError(
+                    f"The requested model '{requested_model}' hit a memory limit. Automatic Small fallback/retry failed: {detail}"
+                ) from None
 
         detected_language = asr_result.get("language") or language or "unknown"
         segments = asr_result.get("segments", [])
         warnings: list[str] = []
+        if fallback_used:
+            warnings.append(
+                f"The requested model '{requested_model}' exceeded available memory. The job recovered using "
+                f"{model_name.title()} on {device.upper()} with batch size 1. The app stayed running."
+            )
 
         if task == "translate":
             if do_align:
@@ -486,6 +653,9 @@ def run_transcription(
             "job_id": job_id,
             "source_file": audio_path.name,
             "model": model_name,
+            "requested_model": requested_model,
+            "fallback_used": fallback_used,
+            "fallback_reason": fallback_reason,
             "device": device,
             "compute_type": compute_type,
             "task": task,
@@ -511,10 +681,16 @@ def run_transcription(
             status="completed",
             progress=100,
             message="Translation complete." if task == "translate" else "Transcription complete.",
+            requested_model=requested_model,
+            model=model_name,
+            fallback_used=fallback_used,
             result={
                 "job_id": job_id,
                 "source_file": audio_path.name,
                 "model": model_name,
+                "requested_model": requested_model,
+                "fallback_used": fallback_used,
+                "fallback_reason": fallback_reason,
                 "device": device,
                 "compute_type": compute_type,
                 "task": task,
@@ -650,6 +826,7 @@ async def enqueue_transcription_job(
     min_speakers: int = 0,
     max_speakers: int = 0,
     task: str = "transcribe",
+    auto_fallback: bool = True,
 ) -> tuple[str, Any]:
     """Validate, persist and enqueue a WhisperX transcription/translation job."""
     suffix = Path(audio.filename or "audio.wav").suffix.lower()
@@ -697,6 +874,8 @@ async def enqueue_transcription_job(
             "kind": job_kind,
             "task": task,
             "source_file": safe_name,
+            "requested_model": model,
+            "auto_fallback": bool(auto_fallback),
             "status": "queued",
             "progress": 0,
             "message": "File uploaded. Waiting for the inference worker…",
@@ -720,6 +899,7 @@ async def enqueue_transcription_job(
             min_speakers if min_speakers > 0 else None,
             max_speakers if max_speakers > 0 else None,
             task,
+            auto_fallback,
         )
         JOB_FUTURES[job_id] = future
     return job_id, future
@@ -739,10 +919,11 @@ async def create_job(
     min_speakers: int = Form(0),
     max_speakers: int = Form(0),
     task: str = Form("transcribe"),
+    auto_fallback: bool = Form(True),
 ) -> dict[str, str]:
     job_id, _ = await enqueue_transcription_job(
         audio, model, device, compute_type, language, batch_size, align,
-        diarize, hf_token, min_speakers, max_speakers, task,
+        diarize, hf_token, min_speakers, max_speakers, task, auto_fallback,
     )
     return {"job_id": job_id, "status": "queued", "task": task}
 
@@ -762,19 +943,22 @@ async def v2_create_transcription(
     min_speakers: int = Form(0),
     max_speakers: int = Form(0),
     task: str = Form("transcribe"),
+    auto_fallback: bool = Form(True),
 ) -> dict[str, Any]:
     upload = file or audio
     if upload is None:
         raise HTTPException(status_code=422, detail="Upload a media file using the 'file' field.")
     job_id, _ = await enqueue_transcription_job(
         upload, model, device, compute_type, language, batch_size, align,
-        diarize, hf_token, min_speakers, max_speakers, task,
+        diarize, hf_token, min_speakers, max_speakers, task, auto_fallback,
     )
     return {
         "id": job_id,
         "job_id": job_id,
         "object": "audio.transcription.job",
         "task": task,
+        "requested_model": model,
+        "auto_fallback": bool(auto_fallback),
         "status": "queued",
         "status_url": f"/v2/audio/transcriptions/{job_id}",
         "abort_url": f"/v2/audio/transcriptions/{job_id}/abort",
@@ -796,6 +980,7 @@ async def _openai_transcription_response(
     hf_token: str,
     min_speakers: int,
     max_speakers: int,
+    auto_fallback: bool = True,
 ):
     allowed_formats = {"json", "text", "srt", "vtt", "verbose_json"}
     if response_format not in allowed_formats:
@@ -820,6 +1005,7 @@ async def _openai_transcription_response(
         min_speakers=min_speakers,
         max_speakers=max_speakers,
         task=task,
+        auto_fallback=auto_fallback,
     )
     # OpenAI-compatible v1 is synchronous. v2 is available for progress and abort.
     await asyncio.wrap_future(future)
@@ -877,6 +1063,8 @@ async def _openai_transcription_response(
         "text": text_value,
         "segments": api_segments,
         "model": result.get("model", model),
+        "requested_model": result.get("requested_model", model),
+        "fallback_used": bool(result.get("fallback_used", False)),
         "device": result.get("device", device),
         "warnings": result.get("warnings", []),
         # Additive local-client fields; standard OpenAI SDKs ignore unknown keys.
@@ -909,13 +1097,14 @@ async def v1_audio_transcriptions(
     hf_token: str = Form(""),
     min_speakers: int = Form(0),
     max_speakers: int = Form(0),
+    auto_fallback: bool = Form(True),
 ):
     return await _openai_transcription_response(
         file, model=model, language=language, response_format=response_format,
         timestamp_granularities=timestamp_granularities, task=task,
         device=device, compute_type=compute_type, batch_size=batch_size,
         diarize=diarize, hf_token=hf_token, min_speakers=min_speakers,
-        max_speakers=max_speakers,
+        max_speakers=max_speakers, auto_fallback=auto_fallback,
     )
 
 
@@ -932,12 +1121,14 @@ async def v1_audio_translations(
     hf_token: str = Form(""),
     min_speakers: int = Form(0),
     max_speakers: int = Form(0),
+    auto_fallback: bool = Form(True),
 ):
     return await _openai_transcription_response(
         file, model=model, language=language, response_format=response_format,
         timestamp_granularities=None, task="translate", device=device,
         compute_type=compute_type, batch_size=batch_size, diarize=diarize,
         hf_token=hf_token, min_speakers=min_speakers, max_speakers=max_speakers,
+        auto_fallback=auto_fallback,
     )
 
 

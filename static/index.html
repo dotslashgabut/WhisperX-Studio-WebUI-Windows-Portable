@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101216" />
   <title>WhisperX Studio · Local</title>
-  <link rel="stylesheet" href="/static/style.css?v=task-translate-api-v1-v2-20261217b" />
+  <link rel="stylesheet" href="/static/style.css?v=upload-preview-small-fallback-20261219c" />
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -49,7 +49,7 @@
           <label class="field-label" for="model">WHISPER MODEL</label>
           <div class="select-wrap"><select id="model">
             <option value="small" selected>Small · balanced</option>
-            <option value="tiny">Tiny · fastest</option>
+            <option value="tiny">Tiny · smallest</option>
             <option value="base">Base · light</option>
             <option value="medium">Medium · detailed</option>
             <option value="large-v2">Large v2 · high accuracy</option>
@@ -57,6 +57,10 @@
             <option value="turbo">Turbo · fast large</option>
           </select><span class="select-chevron">⌄</span></div>
           <div class="model-actions"><span id="model-cache-status">Model downloads on first use</span><button class="text-button" id="download-model">↓ Download model</button></div>
+          <div class="option-row fallback-option">
+            <div class="option-copy"><b>Auto fallback to Small</b><small>If a larger model hits a memory limit, retry with Small. If needed, retry Small on CPU with INT8. Tiny and Base selections are kept at their chosen size.</small></div>
+            <label class="switch"><input type="checkbox" id="auto-fallback" checked/><span></span></label>
+          </div>
 
           <div class="two-fields">
             <div><label class="field-label" for="device">DEVICE</label><div class="select-wrap"><select id="device"><option value="auto" selected>Auto detect</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select><span class="select-chevron">⌄</span></div></div>
@@ -112,6 +116,12 @@
             <div class="selected-file" id="selected-file" hidden>
               <div class="file-type-icon">♫</div><div class="selected-meta"><b id="selected-name">audio.mp3</b><small id="selected-size">0 MB</small></div><button class="remove-file" id="remove-file" aria-label="Remove file">×</button>
             </div>
+            <section class="upload-preview" id="upload-preview" hidden aria-label="Preview selected media before transcription">
+              <div class="upload-preview-head"><div><small>PREVIEW BEFORE PROCESSING</small><span>Check your audio or video before sending it to WhisperX.</span></div><button class="preview-toggle" id="upload-preview-toggle" type="button" disabled>▶ Play</button></div>
+              <div class="upload-preview-media" id="upload-preview-media"></div>
+              <div class="upload-preview-seek"><input id="upload-preview-seek" type="range" min="0" max="1000" value="0" disabled aria-label="Preview position"/><time id="upload-preview-time">00:00 / 00:00</time></div>
+              <p class="upload-preview-error" id="upload-preview-error" hidden></p>
+            </section>
             <div class="action-row"><div class="run-hint"><span class="key-hint">↵</span> Ready when you are</div><button class="primary-button" id="transcribe" disabled><span class="button-orbit">✳</span> <span id="start-label">Start transcription</span> <span class="button-arrow">→</span></button></div>
           </section>
 
@@ -153,6 +163,6 @@
       <footer><span>WHISPERX STUDIO <i>·</i> LOCAL BUILD</span><span>POWERED BY <a href="https://github.com/m-bain/WhisperX" target="_blank" rel="noreferrer">WHISPERX</a></span></footer>
     </main>
   </div>
-  <script src="/static/app.js?v=task-translate-api-v1-v2-20261217b"></script>
+  <script src="/static/app.js?v=upload-preview-small-fallback-20261219c"></script>
 </body>
 </html>

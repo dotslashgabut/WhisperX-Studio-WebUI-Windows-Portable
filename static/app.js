@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let selectedFile = null;
+let uploadPreviewMedia = null;
+let uploadPreviewUrl = null;
 let activeJob = null;
 let activeJobKind = 'transcription';
 let latestTranscript = '';
@@ -49,8 +51,72 @@ async function checkHealth() {
   }
 }
 
+function clearUploadPreview() {
+  if (uploadPreviewMedia) {
+    uploadPreviewMedia.pause();
+    uploadPreviewMedia.removeAttribute('src');
+    uploadPreviewMedia.load();
+  }
+  uploadPreviewMedia = null;
+  $('upload-preview-media').replaceChildren();
+  if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+  uploadPreviewUrl = null;
+  $('upload-preview').hidden = true;
+  $('upload-preview-toggle').disabled = true;
+  $('upload-preview-toggle').textContent = '▶ Play';
+  $('upload-preview-seek').value = '0';
+  $('upload-preview-seek').disabled = true;
+  $('upload-preview-time').textContent = '00:00 / 00:00';
+  $('upload-preview-error').hidden = true;
+}
+function formatPreviewTime(value) {
+  const seconds = Math.max(0, Number(value) || 0);
+  const minutes = Math.floor(seconds / 60);
+  const wholeSeconds = Math.floor(seconds % 60);
+  return `${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}`;
+}
+function updateUploadPreview() {
+  if (!uploadPreviewMedia) return;
+  const duration = Number.isFinite(uploadPreviewMedia.duration) ? uploadPreviewMedia.duration : 0;
+  const current = Number(uploadPreviewMedia.currentTime) || 0;
+  $('upload-preview-time').textContent = `${formatPreviewTime(current)} / ${formatPreviewTime(duration)}`;
+  $('upload-preview-seek').value = duration > 0 ? String(Math.round(current / duration * 1000)) : '0';
+  $('upload-preview-toggle').textContent = uploadPreviewMedia.paused || uploadPreviewMedia.ended ? '▶ Play' : 'Ⅱ Pause';
+}
+function prepareUploadPreview(file) {
+  clearUploadPreview();
+  const extension = file.name.split('.').pop().toLowerCase();
+  const isVideo = (file.type || '').startsWith('video/') || ['mp4', 'mkv', 'mov', 'webm', 'avi', 'mpeg', 'mpg'].includes(extension);
+  uploadPreviewUrl = URL.createObjectURL(file);
+  const media = document.createElement(isVideo ? 'video' : 'audio');
+  media.className = 'upload-preview-player';
+  media.preload = 'metadata';
+  media.playsInline = true;
+  media.src = uploadPreviewUrl;
+  media.addEventListener('loadedmetadata', () => {
+    $('upload-preview-toggle').disabled = false;
+    $('upload-preview-seek').disabled = !(media.duration > 0);
+    updateUploadPreview();
+  });
+  media.addEventListener('timeupdate', updateUploadPreview);
+  media.addEventListener('durationchange', updateUploadPreview);
+  media.addEventListener('play', updateUploadPreview);
+  media.addEventListener('pause', updateUploadPreview);
+  media.addEventListener('ended', updateUploadPreview);
+  media.addEventListener('error', () => {
+    $('upload-preview-error').hidden = false;
+    $('upload-preview-error').textContent = 'This browser cannot preview the selected media codec. You can still submit the file to WhisperX.';
+    $('upload-preview-toggle').disabled = true;
+  });
+  $('upload-preview-media').appendChild(media);
+  uploadPreviewMedia = media;
+  $('upload-preview').hidden = false;
+  $('upload-preview-toggle').disabled = true;
+  $('upload-preview-toggle').textContent = 'Loading preview…';
+}
 function setFile(file) {
   if (!file) return;
+  clearUploadPreview();
   selectedFile = file;
   $('selected-name').textContent = file.name;
   $('selected-size').textContent = prettyBytes(file.size);
@@ -59,8 +125,10 @@ function setFile(file) {
   $('transcribe').disabled = false;
   $('progress-panel').hidden = true;
   $('result-panel').hidden = true;
+  prepareUploadPreview(file);
 }
 function clearFile() {
+  clearUploadPreview();
   selectedFile = null;
   $('file-input').value = '';
   $('selected-file').hidden = true;
@@ -72,6 +140,18 @@ $('dropzone').addEventListener('click', () => $('file-input').click());
 $('dropzone').addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('file-input').click(); } });
 $('file-input').addEventListener('change', (event) => setFile(event.target.files[0]));
 $('remove-file').addEventListener('click', clearFile);
+$('upload-preview-toggle').addEventListener('click', async () => {
+  if (!uploadPreviewMedia) return;
+  if (uploadPreviewMedia.paused || uploadPreviewMedia.ended) {
+    try { await uploadPreviewMedia.play(); } catch (error) { $('upload-preview-error').hidden = false; $('upload-preview-error').textContent = `Preview could not start: ${error.message}`; }
+  } else uploadPreviewMedia.pause();
+  updateUploadPreview();
+});
+$('upload-preview-seek').addEventListener('input', () => {
+  if (!uploadPreviewMedia || !Number.isFinite(uploadPreviewMedia.duration)) return;
+  uploadPreviewMedia.currentTime = Number($('upload-preview-seek').value) / 1000 * uploadPreviewMedia.duration;
+  updateUploadPreview();
+});
 ['dragenter','dragover'].forEach((name) => $('dropzone').addEventListener(name, (event) => { event.preventDefault(); $('dropzone').classList.add('dragover'); }));
 ['dragleave','drop'].forEach((name) => $('dropzone').addEventListener(name, (event) => { event.preventDefault(); $('dropzone').classList.remove('dragover'); }));
 $('dropzone').addEventListener('drop', (event) => setFile(event.dataTransfer.files[0]));
@@ -182,6 +262,7 @@ $('transcribe').addEventListener('click', async () => {
   form.append('compute_type', $('compute').value);
   form.append('language', $('language').value);
   form.append('task', $('task-mode').value);
+  form.append('auto_fallback', $('auto-fallback').checked ? 'true' : 'false');
   form.append('batch_size', $('batch-size').value);
   form.append('align', $('task-mode').value === 'transcribe' && $('align').checked ? 'true' : 'false');
   form.append('diarize', $('diarize').checked ? 'true' : 'false');
@@ -375,7 +456,8 @@ function renderResult(result) {
   $('result-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const mins = Math.floor((result.duration || 0) / 60);
   const secs = Math.floor((result.duration || 0) % 60);
-  $('result-meta').textContent = `${result.task === 'translate' ? 'TRANSLATED TO ENGLISH' : 'TRANSCRIBED'} · SOURCE ${safeText(result.source_language || result.language).toUpperCase()}  ·  ${mins}m ${secs}s  ·  ${safeText(result.model)}  ·  ${safeText(result.device).toUpperCase()}`;
+  const modelLabel = result.fallback_used && result.requested_model && result.requested_model !== result.model ? `${safeText(result.requested_model)} → ${safeText(result.model)} (fallback)` : safeText(result.model);
+  $('result-meta').textContent = `${result.task === 'translate' ? 'TRANSLATED TO ENGLISH' : 'TRANSCRIBED'} · SOURCE ${safeText(result.source_language || result.language).toUpperCase()}  ·  ${mins}m ${secs}s  ·  ${modelLabel}  ·  ${safeText(result.device).toUpperCase()}`;
   $('result-panel').querySelector('h2').textContent = result.task === 'translate' ? 'English translation' : 'Your transcript';
   const warnings = result.warnings || [];
   $('warning-list').hidden = !warnings.length;
