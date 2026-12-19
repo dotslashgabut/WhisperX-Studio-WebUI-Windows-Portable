@@ -155,19 +155,28 @@ The response contains a `job_id`. Poll `GET http://127.0.0.1:8765/api/jobs/<job_
 
 Speaker diarization needs a Hugging Face account/token and acceptance of the gated model conditions. Follow the `Speaker Diarization` section in the [official WhisperX README](https://github.com/m-bain/WhisperX#speaker-diarization) and accept the pyannote model terms before entering a read token into the UI. The token is not written into project settings or logs by this app.
 
+
+### Offline operation and cached models
+
+- At server startup the app performs a short Hugging Face connectivity check. If Hugging Face is unreachable, it automatically enables `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, and `HF_DATASETS_OFFLINE` for this server process. WhisperX is also called with `local_files_only=True` in this mode, so model loading never starts a Hub download/retry loop. Model and alignment/diarization requests use local caches only and fail promptly with a clear message if required files are missing.
+- Set `WHISPERX_OFFLINE_MODE=1` before starting the server to force offline mode, or `WHISPERX_OFFLINE_MODE=0` to force online mode even when the startup probe fails. Example: add `set WHISPERX_OFFLINE_MODE=1` to `Start_WebUI.bat` for a permanently offline machine.
+- The model-download endpoint checks the local faster-whisper and Hugging Face snapshot caches first. If the selected model is complete, the UI reports **Already downloaded** immediately and does not queue another download.
+- Offline transcription works only when the selected ASR model and any optional alignment/diarization models are already cached. Download missing models and Pyannote assets while online before disconnecting.
+
 ## Troubleshooting
 
 - **`WhisperX dependencies are missing or broken`:** run `Setup.bat` again.
 - **CUDA not detected:** use `Setup_GPU_CUDA128.bat`, confirm the NVIDIA driver, CUDA 12.x, cuBLAS 12 and cuDNN 9 are installed and available on PATH, then check the health card. CPU mode remains available.
 - **TorchCodec / FFmpeg DLL error:** run `Download_FFmpeg_Shared.bat`. It downloads FFmpeg 7.1.1 full-build-shared from Gyan's GitHub Release, verifies the pinned SHA-256, then installs `ffmpeg.exe` and the shared DLLs. This project pins FFmpeg 7.1.1 because its PyTorch 2.8 / TorchCodec 0.7 pairing requires FFmpeg major 4-7; do not use FFmpeg 8/9 with this dependency set. For a manual import, use `Configure_FFmpeg_Shared.bat` with a compatible FFmpeg 4-7 full-shared folder. The app registers the DLL directory with `os.add_dll_directory()` before importing WhisperX/pyannote.
-- **Model download errors:** check internet access to Hugging Face, disk space, and retry `Download_Model.bat`.
+- **Model download status stuck at Starting:** the UI now checks the local cache first. A complete cached model is shown as **Already downloaded** immediately without creating a download job.
+- **Offline HF config/download retries:** startup auto-detects Hugging Face connectivity and enables local-only mode if unreachable. Missing model files fail immediately with a cache-specific message instead of repeatedly requesting config files. Set `WHISPERX_OFFLINE_MODE=0` in `Start_WebUI.bat` to force online mode, or `1` to force offline mode.
 - **Out of memory:** use a smaller model and lower the batch size; on CPU use `int8` or `Auto` precision.
 - **Port 8765 is already in use:** stop the other process using it, or change the port in `Start_WebUI.bat` and update the API base URL in the README.
 
 ## Notes
 
 - This is a local developer utility, not a public multi-user server. It has no login because it is deliberately bound to loopback only. Do not change the host to `0.0.0.0` without adding authentication and appropriate security controls.
-- Setup and initial model downloads require internet access. Transcription itself runs locally once the dependencies and models are downloaded.
+- Setup and first-time model downloads require internet access. After downloading the ASR model and any optional alignment/diarization assets you need, transcription runs locally. In auto-detected offline mode, the app does not attempt Hugging Face network downloads.
 - WhisperX is an upstream project with its own license and model dependencies. Review the respective model licenses/terms for your use case.
 
 

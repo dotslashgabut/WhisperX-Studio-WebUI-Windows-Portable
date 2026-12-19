@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import threading
+import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -32,10 +33,114 @@ for folder in (UPLOAD_DIR, OUTPUT_DIR, MODEL_DIR, ASR_MODEL_DIR, HF_HOME):
 
 # Keep all model/cache writes inside this portable project folder.
 os.environ.setdefault("HF_HOME", str(HF_HOME))
+os.environ.setdefault("HF_HUB_CACHE", str(HF_HOME / "hub"))
 os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_HOME / "hub"))
+os.environ.setdefault("TRANSFORMERS_CACHE", str(HF_HOME / "transformers"))
 os.environ.setdefault("TORCH_HOME", str(MODEL_DIR / "torch"))
 os.environ.setdefault("XDG_CACHE_HOME", str(ROOT / "cache"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+# Bound network timeouts even in online mode; in offline mode the Hub client
+# is switched to local-files-only before WhisperX/Transformers are imported.
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "2")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "10")
+
+
+def _probe_huggingface(timeout: float = 1.5) -> bool:
+    """Quick startup probe. A failure means treat this process as offline by default."""
+    try:
+        request = urllib.request.Request(
+            "https://huggingface.co", headers={"User-Agent": "WhisperX-Studio/1.0"}
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= int(getattr(response, "status", 200)) < 500
+    except Exception:
+        return False
+
+
+_OFFLINE_SETTING = os.environ.get("WHISPERX_OFFLINE_MODE", "auto").strip().lower()
+if _OFFLINE_SETTING in {"1", "true", "yes", "on", "offline"}:
+    OFFLINE_MODE = True
+    OFFLINE_MODE_REASON = "Offline mode explicitly enabled"
+elif _OFFLINE_SETTING in {"0", "false", "no", "off", "online"}:
+    OFFLINE_MODE = False
+    OFFLINE_MODE_REASON = "Online mode explicitly enabled"
+else:
+    # Respect a user's explicit Hugging Face offline setting; otherwise probe once.
+    _explicit_hf_offline = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in {"1", "true", "yes"}
+    OFFLINE_MODE = _explicit_hf_offline or not _probe_huggingface()
+    OFFLINE_MODE_REASON = (
+        "HF_HUB_OFFLINE was already enabled" if _explicit_hf_offline
+        else "Hugging Face is unreachable at startup; using cached files only" if OFFLINE_MODE
+        else "Hugging Face is reachable"
+    )
+
+if OFFLINE_MODE:
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["HF_DATASETS_OFFLINE"] = "1"
+elif _OFFLINE_SETTING in {"0", "false", "no", "off", "online"}:
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    os.environ["TRANSFORMERS_OFFLINE"] = "0"
+    os.environ["HF_DATASETS_OFFLINE"] = "0"
+
+
+def _model_repo_cache_name(model_name: str) -> str:
+    return f"models--Systran--faster-whisper-{model_name}"
+
+
+def _is_complete_faster_whisper_snapshot(folder: Path) -> bool:
+    """Recognize a usable CTranslate2 faster-whisper model snapshot."""
+    if not folder.is_dir():
+        return False
+    core_ok = (folder / "model.bin").is_file() and (folder / "config.json").is_file()
+    tokenizer_ok = any((folder / name).is_file() for name in ("tokenizer.json", "vocabulary.txt", "vocabulary.json"))
+    return core_ok and tokenizer_ok
+
+
+def find_cached_model(model_name: str) -> Path | None:
+    """Find complete model files in both project-local and Hugging Face cache layouts."""
+    roots = [
+        ASR_MODEL_DIR,
+        Path(os.environ.get("HF_HUB_CACHE", HF_HOME / "hub")),
+        HF_HOME / "hub",
+    ]
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            root = root.resolve()
+        except Exception:
+            continue
+        if str(root) in seen or not root.exists():
+            continue
+        seen.add(str(root))
+        # Optional direct-folder layouts used by manual/local model imports.
+        for direct in (root / model_name, root / f"faster-whisper-{model_name}"):
+            if _is_complete_faster_whisper_snapshot(direct):
+                return direct
+        repo_cache = root / _model_repo_cache_name(model_name)
+        snapshots = repo_cache / "snapshots"
+        if snapshots.is_dir():
+            try:
+                candidates = sorted(
+                    (entry for entry in snapshots.iterdir() if entry.is_dir()),
+                    key=lambda entry: entry.stat().st_mtime,
+                    reverse=True,
+                )
+            except OSError:
+                candidates = []
+            for candidate in candidates:
+                if _is_complete_faster_whisper_snapshot(candidate):
+                    return candidate
+    return None
+
+
+def model_cache_status(model_name: str) -> dict[str, Any]:
+    cached_path = find_cached_model(model_name)
+    return {
+        "downloaded": cached_path is not None,
+        "path": str(cached_path) if cached_path else None,
+        "offline_mode": OFFLINE_MODE,
+    }
 
 # TorchCodec on Windows searches FFmpeg shared DLLs through the Windows DLL loader.
 # Keep the add_dll_directory handle alive for the full process lifetime.
@@ -51,7 +156,7 @@ if os.name == "nt" and FFMPEG_BIN.exists():
 app = FastAPI(
     title="WhisperX Local API",
     description="Local transcription and English translation API and browser interface backed by WhisperX. Includes synchronous OpenAI-style v1 routes, asynchronous WhisperX v2 jobs, and legacy /api routes.",
-    version="1.4.0",
+    version="1.5.0",
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -451,12 +556,23 @@ def run_transcription(
             )
             try:
                 check_job_abort(job_id)
+                cached_model_path = find_cached_model(model_to_load)
+                if OFFLINE_MODE and not cached_model_path:
+                    raise RuntimeError(
+                        f"Offline mode is active and the '{model_to_load}' model is not fully cached. "
+                        "Connect to the internet and download this model first, or select a model already present in the local cache. "
+                        "To force online mode at startup, set WHISPERX_OFFLINE_MODE=0 in Start_WebUI.bat."
+                    )
+                # Pass the local snapshot path directly when available. This avoids
+                # even a metadata request to Hugging Face when the model is cached.
+                model_reference = str(cached_model_path) if cached_model_path else model_to_load
                 loaded_model = whisperx.load_model(
-                    model_to_load,
+                    model_reference,
                     device_to_use,
                     compute_type=compute_to_use,
                     download_root=str(ASR_MODEL_DIR),
                     task=task,
+                    local_files_only=OFFLINE_MODE,
                 )
                 check_job_abort(job_id)
                 set_job(job_id, progress=min(progress + 12, 38), message=f"Running {action_label} with {model_to_load}…")
@@ -724,15 +840,34 @@ def run_transcription(
 def run_model_download(job_id: str, model_name: str) -> None:
     try:
         check_job_abort(job_id)
+        cached_path = find_cached_model(model_name)
+        if cached_path:
+            set_job(
+                job_id, status="completed", progress=100,
+                message=f"Model {model_name} is already downloaded and ready.",
+                result={"model": model_name, "already_cached": True, "cache_path": str(cached_path)},
+            )
+            return
+        if OFFLINE_MODE:
+            raise RuntimeError(
+                f"Offline mode is active and model '{model_name}' is not present in the local cache. "
+                "Reconnect to download it, or choose a model already cached locally."
+            )
         set_job(job_id, status="running", progress=12, message=f"Downloading model: {model_name}…")
         from faster_whisper.utils import download_model
 
         # The downloader itself is synchronous; cancellation is observed
         # immediately after the active download call returns.
         check_job_abort(job_id)
-        download_model(model_name, cache_dir=str(ASR_MODEL_DIR))
+        downloaded_path = download_model(model_name, cache_dir=str(ASR_MODEL_DIR))
         check_job_abort(job_id)
-        set_job(job_id, status="completed", progress=100, message=f"Model {model_name} is ready.", result={"model": model_name})
+        cached_path = find_cached_model(model_name)
+        ready_path = cached_path or (Path(downloaded_path) if downloaded_path else None)
+        set_job(
+            job_id, status="completed", progress=100,
+            message=f"Model {model_name} is ready.",
+            result={"model": model_name, "already_cached": False, "cache_path": str(ready_path) if ready_path else None},
+        )
     except JobAborted:
         set_job(job_id, status="cancelled", message="Model download aborted. Any completed cache files were retained.")
     except Exception as exc:
@@ -761,6 +896,8 @@ async def health() -> dict[str, Any]:
         "cuda_device": None,
         "cuda_error": None,
         "model_cache": str(ASR_MODEL_DIR),
+        "offline_mode": OFFLINE_MODE,
+        "offline_mode_reason": OFFLINE_MODE_REASON,
     }
     try:
         import torch
@@ -788,13 +925,39 @@ async def health() -> dict[str, Any]:
 
 @app.get("/api/models")
 async def models() -> dict[str, Any]:
-    return {"models": SUPPORTED_MODELS, "cache_dir": str(ASR_MODEL_DIR)}
+    cache = {name: model_cache_status(name) for name in SUPPORTED_MODELS}
+    return {
+        "models": SUPPORTED_MODELS,
+        "cache_dir": str(ASR_MODEL_DIR),
+        "offline_mode": OFFLINE_MODE,
+        "offline_mode_reason": OFFLINE_MODE_REASON,
+        "cache": cache,
+    }
 
 
 @app.post("/api/models/download")
-async def download_model(model: str = Form(...)) -> dict[str, str]:
+async def download_model(model: str = Form(...)) -> dict[str, Any]:
     if model not in SUPPORTED_MODELS:
         raise HTTPException(status_code=400, detail="Unsupported model name.")
+    cached_path = find_cached_model(model)
+    if cached_path:
+        return {
+            "job_id": None,
+            "status": "completed",
+            "already_cached": True,
+            "message": f"Model {model} is already downloaded and ready.",
+            "model": model,
+            "cache_path": str(cached_path),
+            "progress": 100,
+        }
+    if OFFLINE_MODE:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Offline mode is active and model '{model}' is not present in the local cache. "
+                "Reconnect and download it first, or select an already-downloaded model."
+            ),
+        )
     job_id = uuid.uuid4().hex[:12]
     with JOBS_LOCK:
         JOBS[job_id] = {

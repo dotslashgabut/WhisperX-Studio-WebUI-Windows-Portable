@@ -32,6 +32,37 @@ const formatPlaybackClock = (seconds) => {
   return h ? `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${sec}` : `${String(m).padStart(2,'0')}:${sec}`;
 };
 
+async function refreshModelCacheStatus() {
+  try {
+    const response = await fetch('/api/models', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Unable to read model cache.');
+    const data = await response.json();
+    const selected = $('model').value;
+    const entry = data.cache?.[selected];
+    const status = $('model-cache-status');
+    const button = $('download-model');
+    if (!entry) return;
+    if (entry.downloaded) {
+      status.textContent = `✓ ${selected} is already downloaded`;
+      button.textContent = '✓ Already downloaded';
+      button.disabled = Boolean(activeJob);
+      button.title = 'This model is already present in the local cache.';
+    } else if (data.offline_mode) {
+      status.textContent = `Offline mode · ${selected} is not cached`;
+      button.textContent = 'Offline · model unavailable';
+      button.disabled = true;
+      button.title = 'Connect to the internet and download this model first.';
+    } else {
+      status.textContent = 'Model downloads on first use';
+      button.textContent = '↓ Download model';
+      button.disabled = Boolean(activeJob);
+      button.title = 'Download this model into the local cache.';
+    }
+  } catch (error) {
+    $('model-cache-status').textContent = 'Model cache status unavailable';
+  }
+}
+
 async function checkHealth() {
   try {
     const response = await fetch('/api/health');
@@ -42,8 +73,11 @@ async function checkHealth() {
     $('runtime-version').textContent = `Py ${data.python || '—'}`;
     $('runtime-device').textContent = data.cuda_available ? 'NVIDIA CUDA' : 'CPU';
     $('runtime-engine').textContent = data.whisperx_installed ? `WhisperX ${data.whisperx_version || ''}` : 'Not installed';
-    $('health-message').textContent = data.cuda_available ? (data.cuda_device || 'CUDA ready') : (data.cuda_error ? 'CUDA libraries missing; CPU mode ready' : 'CPU inference available');
+    $('health-message').textContent = data.offline_mode
+      ? 'OFFLINE MODE · local cached models only'
+      : (data.cuda_available ? (data.cuda_device || 'CUDA ready') : (data.cuda_error ? 'CUDA libraries missing; CPU mode ready' : 'CPU inference available'));
     if (!ready) $('health-message').textContent = 'Run Setup_CPU.bat from the project folder';
+    refreshModelCacheStatus();
   } catch (error) {
     $('health-label').textContent = 'LOCAL API OFFLINE';
     $('health-message').textContent = 'Start the server with Start_WebUI.bat';
@@ -205,7 +239,8 @@ function updateProgress(job) {
   if (job.status === 'completed') {
     $('abort-job').hidden = true;
     $('processing-spinner').classList.add('done');
-    $('progress-title').textContent = 'Your audio is ready';
+    $('progress-title').textContent = job.kind === 'model_download' ? 'Model ready' : 'Your audio is ready';
+    $('progress-message').textContent = job.message || (job.kind === 'model_download' ? 'Model is available locally.' : 'Processing complete.');
     $('processing-spinner').style.display = 'none';
   }
   if (job.status === 'failed') {
@@ -237,6 +272,7 @@ async function waitForJob(jobId) {
     $('error-message').hidden = false;
     $('error-message').textContent = error.message;
   } finally {
+    const finishedJobKind = activeJobKind;
     polling = false;
     $('abort-job').hidden = true;
     $('abort-job').disabled = false;
@@ -245,6 +281,7 @@ async function waitForJob(jobId) {
     activeJobKind = 'transcription';
     $('transcribe').disabled = !selectedFile;
     $('download-model').disabled = false;
+    if (finishedJobKind === 'model') await refreshModelCacheStatus();
   }
 }
 
@@ -572,30 +609,58 @@ $('copy-transcript').addEventListener('click', async () => {
   } catch { $('copy-transcript').textContent = 'Copy unavailable'; }
 });
 
+$('model').addEventListener('change', refreshModelCacheStatus);
+
 $('download-model').addEventListener('click', async () => {
   const button = $('download-model');
+  const model = $('model').value;
   button.disabled = true;
   $('transcribe').disabled = true;
-  button.textContent = 'Starting…';
-  showProgress(`Downloading ${$('model').value}`);
+  button.textContent = 'Checking local cache…';
+  $('error-message').hidden = true;
+  showProgress(`Checking ${model}`);
   try {
-    const form = new FormData(); form.append('model', $('model').value);
+    const form = new FormData(); form.append('model', model);
     activeJobKind = 'model';
     const response = await fetch('/api/models/download', { method: 'POST', body: form });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || 'Unable to start model download.');
+
+    if (data.already_cached || (data.status === 'completed' && !data.job_id)) {
+      $('progress-percent').textContent = '100%';
+      $('progress-bar').style.width = '100%';
+      $('progress-state').textContent = 'COMPLETED';
+      $('progress-title').textContent = 'Model already downloaded';
+      $('progress-message').textContent = data.message || `${model} is already present in the local cache.`;
+      $('abort-job').hidden = true;
+      $('processing-spinner').style.display = 'none';
+      button.textContent = '✓ Already downloaded';
+      button.disabled = true;
+      $('transcribe').disabled = !selectedFile;
+      activeJobKind = 'transcription';
+      await refreshModelCacheStatus();
+      return;
+    }
+
     activeJob = data.job_id;
-    showProgress(`Downloading ${$('model').value}`);
+    showProgress(`Downloading ${model}`);
     $('abort-job').hidden = false;
+    button.textContent = 'Downloading…';
     waitForJob(activeJob);
   } catch (error) {
-    $('error-message').hidden = false; $('error-message').textContent = error.message;
-    $('progress-title').textContent = 'Model download failed';
+    $('error-message').hidden = false;
+    $('error-message').textContent = error.message;
+    $('progress-title').textContent = 'Model unavailable';
+    $('progress-state').textContent = 'FAILED';
+    $('progress-message').textContent = 'No download was started.';
     button.disabled = false;
-    $('transcribe').disabled = !selectedFile;
     button.textContent = '↓ Download model';
+    $('transcribe').disabled = !selectedFile;
+    activeJobKind = 'transcription';
+    refreshModelCacheStatus();
   }
 });
 
 checkHealth();
+refreshModelCacheStatus();
 setInterval(checkHealth, 30000);
