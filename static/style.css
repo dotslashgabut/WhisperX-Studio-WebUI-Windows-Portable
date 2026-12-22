@@ -68,3 +68,35 @@ video.upload-preview-player{height:auto;max-height:230px;background:#080a0c;obje
 .fallback-option{margin-top:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.055)}
 .fallback-option .option-copy small{max-width:290px;line-height:1.5}
 @media(max-width:520px){.upload-preview{padding:11px}.upload-preview-head{align-items:center}.upload-preview-head span{font-size:9px}}
+
+/* Audio source selection and browser microphone recorder */
+.source-tabs{display:flex;gap:7px;padding:4px;background:#111519;border:1px solid #2e353b;border-radius:9px;width:max-content;max-width:100%;margin:0 0 13px}
+.source-tab{appearance:none;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;border-radius:6px;padding:9px 13px;background:transparent;color:#929ca5;font:600 10px var(--sans);cursor:pointer;transition:background .16s,border-color .16s,color .16s}
+.source-tab svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.source-tab:hover{color:#e1e8dc}
+.source-tab.is-active{color:var(--lime);background:#263020;border-color:#3e4d35;box-shadow:0 2px 9px rgba(0,0,0,.16)}
+.source-section[hidden],.mic-source[hidden]{display:none}
+.mic-card{min-height:235px;padding:23px 18px 17px;border:1px solid #3d4938;border-radius:11px;background:radial-gradient(ellipse at 50% 0,rgba(199,239,115,.075),transparent 63%),#14191a;display:flex;align-items:center;flex-direction:column;text-align:center}
+.mic-visual{width:52px;height:52px;display:grid;place-items:center;border-radius:15px;border:1px solid #46573a;background:#252f21;color:var(--lime);margin-bottom:12px}
+.mic-visual svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.mic-card h3{margin:0;font:700 15px var(--display);letter-spacing:-.3px}
+.mic-card>p:not(.mic-error){max-width:480px;margin:7px 0 13px;color:#87928d;font-size:10px;line-height:1.6}
+.mic-status-row{width:min(100%,390px);display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #303a35;background:#111719;border-radius:7px;text-align:left;color:#9ba69e;font:10px var(--mono)}
+.mic-status-dot{width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#66716d}
+.mic-status-dot.is-ready{background:var(--lime);box-shadow:0 0 9px rgba(199,239,115,.55)}
+.mic-status-dot.is-recording{background:#ff7777;box-shadow:0 0 10px rgba(255,119,119,.7);animation:mic-pulse 1.2s ease-in-out infinite}
+.mic-status-row time{margin-left:auto;color:var(--lime);font-variant-numeric:tabular-nums}
+.mic-actions{display:flex;gap:9px;margin-top:12px}
+.mic-start-button,.mic-stop-button{height:38px;min-width:142px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:7px;padding:0 13px;font:600 10px var(--sans);cursor:pointer;transition:background .16s,border-color .16s,opacity .16s,transform .16s}
+.mic-start-button{border:1px solid #819d50;background:#c7ef73;color:#182012}
+.mic-start-button:hover:not(:disabled){background:#d5f894;transform:translateY(-1px)}
+.mic-stop-button{border:1px solid #694345;background:#2b1e20;color:#ffaaa5}
+.mic-stop-button:hover:not(:disabled){background:#432528;border-color:#9b5959}
+.mic-start-button svg,.mic-stop-button svg{width:15px;height:15px;fill:currentColor;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+.mic-stop-button svg{fill:none}
+.mic-start-button:disabled,.mic-stop-button:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.mic-error{max-width:520px;margin:10px 0 0!important;color:#ffaaa5!important;font-size:10px!important;line-height:1.55}
+.mic-note{margin:10px 0 0!important;color:#65716d!important;font-size:9px!important}
+.mic-source.is-recording .mic-card{border-color:#76494a}
+@keyframes mic-pulse{50%{opacity:.35;transform:scale(.82)}}
+@media(max-width:520px){.source-tabs{width:100%}.source-tab{flex:1;padding:9px 8px}.mic-card{padding:19px 12px 14px}.mic-actions{width:100%;flex-direction:column}.mic-start-button,.mic-stop-button{width:100%}.mic-status-row{font-size:9px}}

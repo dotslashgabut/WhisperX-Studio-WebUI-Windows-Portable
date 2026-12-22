@@ -2,6 +2,14 @@ const $ = (id) => document.getElementById(id);
 let selectedFile = null;
 let uploadPreviewMedia = null;
 let uploadPreviewUrl = null;
+let activeSource = 'file';
+let microphoneStream = null;
+let microphoneRecorder = null;
+let microphoneChunks = [];
+let recordingStartedAt = 0;
+let recordingTimer = null;
+let discardMicrophoneRecording = false;
+let microphoneRequestId = 0;
 let activeJob = null;
 let activeJobKind = 'transcription';
 let latestTranscript = '';
@@ -188,6 +196,172 @@ $('dropzone').addEventListener('click', () => $('file-input').click());
 $('dropzone').addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('file-input').click(); } });
 $('file-input').addEventListener('change', (event) => setFile(event.target.files[0]));
 $('remove-file').addEventListener('click', clearFile);
+
+function formatRecordingTime(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+function updateRecordingTimer() {
+  $('mic-timer').textContent = formatRecordingTime((Date.now() - recordingStartedAt) / 1000);
+}
+function releaseMicrophone() {
+  if (microphoneStream) {
+    microphoneStream.getTracks().forEach((track) => track.stop());
+    microphoneStream = null;
+  }
+}
+function setMicrophoneState(state, message) {
+  const dot = $('mic-status-dot');
+  dot.classList.toggle('is-recording', state === 'recording');
+  dot.classList.toggle('is-ready', state === 'ready');
+  $('mic-status').textContent = message;
+  $('start-recording').disabled = ['recording', 'requesting', 'processing'].includes(state);
+  $('stop-recording').disabled = state !== 'recording';
+  $('mic-source').classList.toggle('is-recording', state === 'recording');
+}
+function switchAudioSource(source) {
+  if (source === activeSource) return;
+  microphoneRequestId += 1;
+  if (microphoneRecorder && microphoneRecorder.state === 'recording') {
+    discardMicrophoneRecording = true;
+    microphoneRecorder.stop();
+  } else {
+    releaseMicrophone();
+  }
+  clearFile();
+  activeSource = source;
+  const useMicrophone = source === 'microphone';
+  $('source-file-tab').classList.toggle('is-active', !useMicrophone);
+  $('source-mic-tab').classList.toggle('is-active', useMicrophone);
+  $('source-file-tab').setAttribute('aria-selected', String(!useMicrophone));
+  $('source-mic-tab').setAttribute('aria-selected', String(useMicrophone));
+  $('file-source').hidden = useMicrophone;
+  $('mic-source').hidden = !useMicrophone;
+  $('progress-panel').hidden = true;
+  $('result-panel').hidden = true;
+  $('mic-error').hidden = true;
+  $('start-recording').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg> Start recording';
+  $('mic-timer').textContent = '00:00';
+  setMicrophoneState('idle', 'Microphone is idle');
+}
+$('source-file-tab').addEventListener('click', () => switchAudioSource('file'));
+$('source-mic-tab').addEventListener('click', () => switchAudioSource('microphone'));
+
+async function startMicrophoneRecording() {
+  $('mic-error').hidden = true;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('mic-error').textContent = window.isSecureContext
+      ? 'This browser does not support microphone capture. Try a recent version of Chrome, Edge, or Firefox.'
+      : 'Microphone access requires a secure page. Open this WebUI through localhost or HTTPS.';
+    $('mic-error').hidden = false;
+    return;
+  }
+  if (!window.MediaRecorder) {
+    $('mic-error').textContent = 'MediaRecorder is not supported by this browser. Try a recent version of Chrome, Edge, or Firefox.';
+    $('mic-error').hidden = false;
+    return;
+  }
+
+  clearFile();
+  $('mic-timer').textContent = '00:00';
+  setMicrophoneState('requesting', 'Waiting for microphone permission…');
+  const requestId = ++microphoneRequestId;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    if (requestId !== microphoneRequestId || activeSource !== 'microphone') {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    microphoneStream = stream;
+    const mimeCandidates = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
+    const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type));
+    microphoneRecorder = mimeType
+      ? new MediaRecorder(microphoneStream, { mimeType })
+      : new MediaRecorder(microphoneStream);
+    microphoneChunks = [];
+    discardMicrophoneRecording = false;
+
+    microphoneRecorder.addEventListener('dataavailable', (event) => {
+      if (event.data && event.data.size > 0) microphoneChunks.push(event.data);
+    });
+    microphoneRecorder.addEventListener('error', (event) => {
+      const reason = event.error?.message || 'The browser could not continue recording.';
+      $('mic-error').textContent = `Recording error: ${reason}`;
+      $('mic-error').hidden = false;
+    });
+    microphoneRecorder.addEventListener('stop', () => {
+      if (recordingTimer) window.clearInterval(recordingTimer);
+      recordingTimer = null;
+      releaseMicrophone();
+      const shouldDiscard = discardMicrophoneRecording;
+      discardMicrophoneRecording = false;
+      const actualMime = microphoneRecorder?.mimeType || microphoneChunks[0]?.type || 'audio/webm';
+      const extension = actualMime.includes('ogg') ? 'ogg' : actualMime.includes('mp4') ? 'm4a' : 'webm';
+      const blob = new Blob(microphoneChunks, { type: actualMime });
+      microphoneRecorder = null;
+      $('start-recording').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg> Start another recording';
+      if (shouldDiscard) {
+        microphoneChunks = [];
+        setMicrophoneState('idle', 'Recording discarded');
+        $('mic-timer').textContent = '00:00';
+        return;
+      }
+      if (!blob.size) {
+        microphoneChunks = [];
+        setMicrophoneState('idle', 'No audio captured');
+        $('mic-error').textContent = 'The recording is empty. Check your microphone input and try again.';
+        $('mic-error').hidden = false;
+        return;
+      }
+      const recording = new File([blob], `microphone-recording-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`, {
+        type: actualMime,
+        lastModified: Date.now()
+      });
+      microphoneChunks = [];
+      setMicrophoneState('ready', 'Recording ready · review it below before transcription');
+      setFile(recording);
+    });
+
+    recordingStartedAt = Date.now();
+    microphoneRecorder.start(250);
+    setMicrophoneState('recording', 'Recording · microphone is active');
+    $('start-recording').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg> Recording…';
+    recordingTimer = window.setInterval(updateRecordingTimer, 250);
+    updateRecordingTimer();
+  } catch (error) {
+    if (requestId !== microphoneRequestId) return;
+    releaseMicrophone();
+    microphoneRecorder = null;
+    setMicrophoneState('idle', 'Microphone is idle');
+    $('start-recording').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg> Start recording';
+    let message = error.message || 'Unable to access the microphone.';
+    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+      message = 'Microphone permission was denied. Allow microphone access in your browser site settings, then try again.';
+    } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+      message = 'No microphone was found. Connect or enable a microphone, then try again.';
+    } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+      message = 'The microphone is unavailable or being used by another application.';
+    }
+    $('mic-error').textContent = message;
+    $('mic-error').hidden = false;
+  }
+}
+function stopMicrophoneRecording() {
+  if (!microphoneRecorder || microphoneRecorder.state !== 'recording') return;
+  microphoneRecorder.stop();
+  $('start-recording').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg> Start another recording';
+  setMicrophoneState('processing', 'Finishing recording…');
+  $('stop-recording').disabled = true;
+}
+$('start-recording').addEventListener('click', startMicrophoneRecording);
+$('stop-recording').addEventListener('click', stopMicrophoneRecording);
+window.addEventListener('beforeunload', () => {
+  microphoneRequestId += 1;
+  if (recordingTimer) window.clearInterval(recordingTimer);
+  releaseMicrophone();
+});
 $('upload-preview-toggle').addEventListener('click', async () => {
   if (!uploadPreviewMedia) return;
   if (uploadPreviewMedia.paused || uploadPreviewMedia.ended) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101216" />
   <title>WhisperX Studio · Local</title>
-  <link rel="stylesheet" href="/static/style.css?v=svg-preview-toggle-20261219d" />
+  <link rel="stylesheet" href="/static/style.css?v=mic-source-20261223a" />
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -107,11 +107,39 @@
               <div><div class="section-kicker">02 / SOURCE FILE</div><h2>Bring in your audio</h2></div>
               <span class="file-support">AUDIO + VIDEO <b>·</b> UP TO YOUR DISK LIMIT</span>
             </div>
-            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose or drop an audio or video file">
-              <input type="file" id="file-input" accept="audio/*,video/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.wma,.mp4,.mkv,.mov,.webm,.avi" hidden />
-              <div class="upload-graphic"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 32V8m0 0-9 9m9-9 9 9M8 29v9a3 3 0 0 0 3 3h26a3 3 0 0 0 3-3v-9"/></svg><span class="upload-plus">+</span></div>
-              <h3>Drop your file here</h3><p>or <button class="inline-link" id="browse-files" type="button">browse files</button> from your computer</p>
-              <div class="format-chips"><span>MP3</span><span>WAV</span><span>M4A</span><span>MP4</span><span>FLAC</span><span>+ more</span></div>
+            <div class="source-tabs" role="tablist" aria-label="Audio source">
+              <button class="source-tab is-active" id="source-file-tab" type="button" role="tab" aria-selected="true" aria-controls="file-source">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10zM13 3v7h7M8 14h8M8 18h8"/></svg>
+                Audio file
+              </button>
+              <button class="source-tab" id="source-mic-tab" type="button" role="tab" aria-selected="false" aria-controls="mic-source">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></svg>
+                Microphone
+              </button>
+            </div>
+            <div id="file-source" class="source-section" role="tabpanel" aria-labelledby="source-file-tab">
+              <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose or drop an audio or video file">
+                <input type="file" id="file-input" accept="audio/*,video/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.wma,.mp4,.mkv,.mov,.webm,.avi" hidden />
+                <div class="upload-graphic"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 32V8m0 0-9 9m9-9 9 9M8 29v9a3 3 0 0 0 3 3h26a3 3 0 0 0 3-3v-9"/></svg><span class="upload-plus">+</span></div>
+                <h3>Drop your file here</h3><p>or <button class="inline-link" id="browse-files" type="button">browse files</button> from your computer</p>
+                <div class="format-chips"><span>MP3</span><span>WAV</span><span>M4A</span><span>MP4</span><span>FLAC</span><span>+ more</span></div>
+              </div>
+            </div>
+            <div id="mic-source" class="mic-source" role="tabpanel" aria-labelledby="source-mic-tab" hidden>
+              <div class="mic-card">
+                <div class="mic-visual" aria-hidden="true">
+                  <svg viewBox="0 0 32 32"><rect x="11" y="3" width="10" height="18" rx="5"/><path d="M7 15a9 9 0 0 0 18 0M16 24v5m-5 0h10"/></svg>
+                </div>
+                <h3>Record from your microphone</h3>
+                <p>Capture speech directly in the browser. Your recording is sent to the local WhisperX engine only when you start transcription.</p>
+                <div class="mic-status-row"><span class="mic-status-dot" id="mic-status-dot"></span><span id="mic-status">Microphone is idle</span><time id="mic-timer">00:00</time></div>
+                <div class="mic-actions">
+                  <button class="mic-start-button" id="start-recording" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg> Start recording</button>
+                  <button class="mic-stop-button" id="stop-recording" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg> Stop recording</button>
+                </div>
+                <p class="mic-error" id="mic-error" role="alert" hidden></p>
+                <p class="mic-note">Microphone permission is requested by your browser when you start recording. Use localhost or HTTPS for microphone access.</p>
+              </div>
             </div>
             <div class="selected-file" id="selected-file" hidden>
               <div class="file-type-icon">♫</div><div class="selected-meta"><b id="selected-name">audio.mp3</b><small id="selected-size">0 MB</small></div><button class="remove-file" id="remove-file" aria-label="Remove file">×</button>
@@ -163,6 +191,6 @@
       <footer><span>WHISPERX STUDIO <i>·</i> LOCAL BUILD</span><span>POWERED BY <a href="https://github.com/m-bain/WhisperX" target="_blank" rel="noreferrer">WHISPERX</a></span></footer>
     </main>
   </div>
-  <script src="/static/app.js?v=svg-preview-toggle-20261219d"></script>
+  <script src="/static/app.js?v=mic-source-20261223a"></script>
 </body>
 </html>

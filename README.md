@@ -61,7 +61,7 @@ The Python runtime and Python packages are local to the project. The batch scrip
 3. Choose the spoken/input language or leave `Auto detect` enabled.
 4. Enable word-level alignment for word timestamps in Transcribe mode. If WhisperX has no usable alignment model for the detected language, the transcript still completes and the UI shows a warning.
 5. Enable speaker diarization only after accepting the pyannote terms and creating a Hugging Face read token. The token is used for the request and is not saved to disk.
-6. Drop a media file into the upload area and start transcription. Use the **Abort** button in the progress panel to cancel a queued/running transcription or model-download job. Queued jobs are cancelled immediately. Running native inference is stopped at the next safe stage boundary; the active WhisperX/Pyannote call is not force-killed, to avoid corrupting the Python process or GPU state.
+6. Choose **Audio file** to drop/select a media file, or choose **Microphone** to record speech in the browser. Stop the recording to create a previewable audio file, then start transcription. Use the **Abort** button in the progress panel to cancel a queued/running transcription or model-download job. Queued jobs are cancelled immediately. Running native inference is stopped at the next safe stage boundary; the active WhisperX/Pyannote call is not force-killed, to avoid corrupting the Python process or GPU state.
 7. When transcription or translation completes, use the Playback Preview player to listen while the transcript follows the current line and aligned word. Click a line timestamp or word to jump to that moment.
 8. Download TXT/SRT/VTT/JSON from the completed job. The Lyrics / Word Timing section also provides LRC (line timestamps), ELRC (per-word timestamps when aligned), and TTML (timed paragraphs and word spans when aligned).
 
@@ -179,6 +179,10 @@ Speaker diarization needs a Hugging Face account/token and acceptance of the gat
 - Setup and first-time model downloads require internet access. After downloading the ASR model and any optional alignment/diarization assets you need, transcription runs locally. In auto-detected offline mode, the app does not attempt Hugging Face network downloads.
 - WhisperX is an upstream project with its own license and model dependencies. Review the respective model licenses/terms for your use case.
 
+
+## Microphone recording
+
+The Web UI can record microphone input in supported browsers using `getUserMedia()` and `MediaRecorder`. Select **Microphone**, grant browser permission, record, and stop; the resulting WebM/Opus, OGG/Opus, or MP4 audio is added as a normal upload and can be previewed before transcription. The microphone stream is stopped when the recording ends or the source tab changes. Browser microphone access requires a secure context (localhost or HTTPS); a plain HTTP page on a LAN IP may not be allowed to request microphone access.
 
 ## Upload preview and automatic low-memory fallback
 
