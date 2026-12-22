@@ -1,0 +1,30 @@
+WHISPERX STUDIO - OFFLINE MODE
+==============================
+
+1. While online, run Setup.bat (or the CPU/GPU setup script) so all Python
+   dependencies are installed in .venv.
+2. Run Download_Model.bat and download every faster-whisper ASR model you
+   intend to use.
+3. If word alignment is needed offline, run at least one successful online
+   transcription for each language you need with alignment enabled. This lets
+   WhisperX cache the language-specific alignment model.
+4. If diarization is needed offline, prepare the required Pyannote models while
+   online. Gated models require accepting their terms and using a valid
+   Hugging Face token during preparation.
+5. Keep the entire models/ folder. It contains persistent model files:
+     models/faster-whisper/
+     models/huggingface/
+     models/torch/
+6. Start the app using Start_WebUI_Offline.bat. This forces local-cache-only
+   operation and prevents Hugging Face download/metadata requests.
+
+Start_WebUI.bat remains in automatic mode: it checks Hugging Face connectivity
+at startup and automatically enables offline mode when Hugging Face is
+unreachable.
+
+The deprecated TRANSFORMERS_CACHE environment variable is cleared. The app
+uses HF_HOME and HF_HUB_CACHE instead.
+
+Offline inference is available only for models/assets already present in the
+local cache. A missing optional alignment or diarization model may cause that
+optional stage to be skipped or fail, even when ASR itself works offline.

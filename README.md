@@ -158,6 +158,11 @@ Speaker diarization needs a Hugging Face account/token and acceptance of the gat
 
 ### Offline operation and cached models
 
+- Persistent model/cache locations are inside this portable folder: `models/faster-whisper/` for faster-whisper ASR checkpoints, `models/huggingface/` (the Hugging Face Hub cache) for alignment and other Hub-hosted assets, and `models/torch/` for Torch cache data. These are ordinary files on disk, not temporary RAM downloads; they remain after closing the app or restarting Windows. Do not delete `models/` if you want to retain downloads.
+- `Start_WebUI.bat` keeps automatic online/offline detection. Use `Start_WebUI_Offline.bat` to force offline mode and prevent Hugging Face download/metadata requests.
+- The deprecated `TRANSFORMERS_CACHE` setting is cleared; the project uses `HF_HOME` and `HF_HUB_CACHE`.
+- `Download_Model.bat` downloads the selected faster-whisper ASR model. Alignment assets are fetched on first use for each language while online. To use alignment offline, run a successful online transcription with alignment for each required language first. Diarization assets also need to be cached before offline diarization; gated Pyannote assets require accepted model terms and a valid access token during preparation.
+
 - At server startup the app performs a short Hugging Face connectivity check. If Hugging Face is unreachable, it automatically enables `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, and `HF_DATASETS_OFFLINE` for this server process. WhisperX is also called with `local_files_only=True` in this mode, so model loading never starts a Hub download/retry loop. Model and alignment/diarization requests use local caches only and fail promptly with a clear message if required files are missing.
 - Set `WHISPERX_OFFLINE_MODE=1` before starting the server to force offline mode, or `WHISPERX_OFFLINE_MODE=0` to force online mode even when the startup probe fails. Example: add `set WHISPERX_OFFLINE_MODE=1` to `Start_WebUI.bat` for a permanently offline machine.
 - The model-download endpoint checks the local faster-whisper and Hugging Face snapshot caches first. If the selected model is complete, the UI reports **Already downloaded** immediately and does not queue another download.

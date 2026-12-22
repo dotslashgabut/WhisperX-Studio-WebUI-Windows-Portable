@@ -4,6 +4,7 @@ cd /d "%~dp0"
 set "ROOT=%CD%"
 set "PY=%ROOT%\.venv\Scripts\python.exe"
 set "HF_HOME=%ROOT%\models\huggingface"
+set "TRANSFORMERS_CACHE="
 set "HF_HUB_CACHE=%ROOT%\models\huggingface\hub"
 set "HUGGINGFACE_HUB_CACHE=%ROOT%\models\huggingface\hub"
 set "TORCH_HOME=%ROOT%\models\torch"
@@ -35,6 +36,7 @@ echo  Local API: http://127.0.0.1:8765/api
 echo  API docs : http://127.0.0.1:8765/docs
 echo  CORS     : localhost / 127.0.0.1 development origins enabled
 echo  HF mode  : %WHISPERX_OFFLINE_MODE%
+echo  Cache    : %ROOT%\models
 echo.
 
 REM Avoid launching a duplicate server if this instance is already healthy.

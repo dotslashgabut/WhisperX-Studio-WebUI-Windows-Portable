@@ -33,10 +33,12 @@ for folder in (UPLOAD_DIR, OUTPUT_DIR, MODEL_DIR, ASR_MODEL_DIR, HF_HOME):
     folder.mkdir(parents=True, exist_ok=True)
 
 # Keep all model/cache writes inside this portable project folder.
+# Ignore a legacy TRANSFORMERS_CACHE inherited from the Windows environment.
+os.environ.pop("TRANSFORMERS_CACHE", None)
 os.environ.setdefault("HF_HOME", str(HF_HOME))
 os.environ.setdefault("HF_HUB_CACHE", str(HF_HOME / "hub"))
 os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_HOME / "hub"))
-os.environ.setdefault("TRANSFORMERS_CACHE", str(HF_HOME / "transformers"))
+# Transformers uses HF_HOME / HF_HUB_CACHE; TRANSFORMERS_CACHE is deprecated.
 os.environ.setdefault("TORCH_HOME", str(MODEL_DIR / "torch"))
 os.environ.setdefault("XDG_CACHE_HOME", str(ROOT / "cache"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
