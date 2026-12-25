@@ -12,7 +12,8 @@ set "XDG_CACHE_HOME=%ROOT%\cache"
 set "HF_HUB_DISABLE_TELEMETRY=1"
 if not defined WHISPERX_OFFLINE_MODE set "WHISPERX_OFFLINE_MODE=auto"
 REM CORS allows local dev frontends (localhost/127.0.0.1 on any port) by default.
-REM Add comma-separated extra trusted origins with WHISPERX_CORS_ORIGINS if needed.
+REM Optional: uncomment and set extra trusted origins (origin only, no path or trailing slash).
+REM set "WHISPERX_CORS_ORIGINS=https://yourname.github.io"
 if exist "%ROOT%\tools\ffmpeg\bin" set "PATH=%ROOT%\tools\ffmpeg\bin;%PATH%"
 
 if not exist "%PY%" (

@@ -212,14 +212,19 @@ const response = await fetch("http://127.0.0.1:8765/api/health");
 const health = await response.json();
 ```
 
-To permit additional trusted origins, set `WHISPERX_CORS_ORIGINS` before
-starting the server. Separate multiple origins with commas and include the
-scheme and port, for example in CMD:
+To permit additional trusted origins (such as a GitHub Pages site running on the same PC), set `WHISPERX_CORS_ORIGINS` before starting the server or uncomment it in `Start_WebUI.bat` (which is also used by `Start_WebUI_Offline.bat`). Separate multiple origins with commas and use the **origin only** (scheme + host + optional port, no path or trailing slash):
 
 ```bat
-set WHISPERX_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,https://my-trusted-app.example
+set "WHISPERX_CORS_ORIGINS=https://yourname.github.io"
 Start_WebUI.bat
 ```
+
+When an allowed origin sends `Access-Control-Request-Private-Network: true` during preflight (as Chrome/Edge do when a public HTTPS page calls `http://127.0.0.1:8765`), the server responds with `Access-Control-Allow-Private-Network: true` and updates `Vary`.
+
+**Browser notes for HTTPS pages (e.g. GitHub Pages):**
+- Chrome/Edge may show a Local Network Access permission prompt the first time the site calls `http://127.0.0.1:8765`.
+- `127.0.0.1` always refers to the visitor's own PC.
+- Safari often blocks `https://` → `http://127.0.0.1`; use an HTTPS tunnel (e.g. `cloudflared tunnel --url http://127.0.0.1:8765`) if you need Safari support.
 
 CORS only controls which browser origins may read API responses; it is not
 authentication. Keep the API bound to `127.0.0.1` for same-PC development.

@@ -196,6 +196,25 @@ app.add_middleware(
     max_age=600,
 )
 
+
+# Added after CORSMiddleware so it wraps outside it and decorates OPTIONS preflight responses.
+@app.middleware("http")
+async def _allow_private_network(request: Request, call_next):
+    response = await call_next(request)
+    if (
+        request.headers.get("access-control-request-private-network") == "true"
+        and response.headers.get("access-control-allow-origin")
+    ):
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+        vary = response.headers.get("Vary", "")
+        if "Access-Control-Request-Private-Network" not in vary:
+            response.headers["Vary"] = (
+                f"{vary}, Access-Control-Request-Private-Network"
+                if vary
+                else "Access-Control-Request-Private-Network"
+            )
+    return response
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 JOBS: dict[str, dict[str, Any]] = {}
